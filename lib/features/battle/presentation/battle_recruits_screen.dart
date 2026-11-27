@@ -23,7 +23,7 @@ import '../domain/open_recruit_feed.dart';
 import '../domain/recruit_query.dart';
 import 'ai_consent_screen.dart';
 import 'battle_chips.dart';
-import 'bot_battle_topics_screen.dart';
+import 'bot_battle_start_screen.dart';
 import 'create_battle_screen.dart';
 import 'recruit_detail_sheet.dart';
 import 'vs_intro.dart';
@@ -408,7 +408,7 @@ class _BattleRecruitsScreenState extends ConsumerState<BattleRecruitsScreen> {
               padding: const EdgeInsets.only(bottom: 12),
               child: _BotBattleEntryCard(
                 onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const BotBattleTopicsScreen()),
+                  MaterialPageRoute(builder: (_) => const BotBattleStartScreen()),
                 ),
               ),
             );

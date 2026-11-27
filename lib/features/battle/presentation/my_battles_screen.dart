@@ -16,7 +16,7 @@ import '../domain/battle_providers.dart';
 import '../domain/battle_summary.dart';
 import 'battle_chips.dart';
 import 'battle_summary_list.dart';
-import 'bot_battle_topics_screen.dart';
+import 'bot_battle_start_screen.dart';
 import 'edit_recruit_criteria_screen.dart';
 
 /// `내 대결` 탭. "내가 지금 걸어 둔 것 전부"가 모이는 자리다.
@@ -246,7 +246,7 @@ class MyBattlesScreen extends ConsumerWidget {
                     ),
                     TextButton(
                       onPressed: () => Navigator.of(context).push(
-                        MaterialPageRoute(builder: (_) => const BotBattleTopicsScreen()),
+                        MaterialPageRoute(builder: (_) => const BotBattleStartScreen()),
                       ),
                       child: const KeepWordsText(AppStrings.botBattleEntryTitle),
                     ),

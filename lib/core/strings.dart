@@ -282,28 +282,24 @@ class AppStrings {
   // **봇의 목표 시각은 어디에도 적지 않는다**(비율도 숫자도). 미리 알면 그 1초 전에 내면 되는
   // 계산 문제가 되어 대결이 아니게 된다.
   static const botBattleEntryTitle = '연습 봇과 대결';
-  static const botBattleEntryHint = '상대를 기다리지 않고 바로 시작해요. 하루 3번까지.';
-  static const botBattleTopicsTitle = '연습 대결 주제';
-  static const botBattleTopicsIntro = '운영자가 미리 준비한 주제예요. 기간과 기준은 주제마다 정해져 있어요.';
+  // ** 임시 문구 ** — AI 판정(ⓐ)의 앱 쪽이 들어오는 단계에서
+  // `'제목을 쓰고 판정자를 골라 바로 시작해요. 하루 2번까지.'`로 되돌린다
+  // (`docs/specs/bot-battle-judged/plan.md` "임시로 둔 것"). 지금은 ⓐ를 고르면 시작 버튼이 없어
+  // "판정자를 골라 바로 시작해요"가 절반만 참이다(2026-11-27 reviewer 경고 8).
+  static const botBattleEntryHint = '제목을 쓰고 바로 시작해요. 하루 2번까지.';
   static String botBattleDailyLeft(int left, int limit) => '오늘 $left번 남았어요 (하루 $limit번)';
   static const botBattleDailyNone = '오늘 연습 대결을 다 썼어요. 자정이 지나면 다시 할 수 있어요.';
-  static const botBattleTopicsEmpty = '지금은 준비된 주제가 없어요.';
-  static const botBattleLoadTopicsFailed = '연습 대결 주제를 불러오지 못했어요.';
-  static const botBattleStart = '이 주제로 시작';
   static const botBattleStartConfirmTitle = '바로 시작할까요?';
   static const botBattleStartNoticeBot =
       '상대는 사람이 아니라 연습 봇이에요. 봇은 기간 안 어느 시각에 완료하고, 그보다 먼저 사진을 내면 이겨요.';
-  static const botBattleStartNoticeScore = '이기면 +1점이에요(사람과의 대결은 +3점). 하루 3번까지 할 수 있어요.';
+  static const botBattleStartNoticeScore = '이기면 +1점이에요(사람과의 대결은 +3점). 하루 2번까지 할 수 있어요.';
   static const botBattleStartFailed = '연습 대결을 시작하지 못했어요. 다시 시도해주세요.';
-  static const botBattleErrorDailyLimit = '오늘 연습 대결 3번을 다 썼어요.';
-  static const botBattleErrorTopicInvalid = '지금은 쓸 수 없는 주제예요. 목록을 새로 불러왔어요.';
+  static const botBattleErrorDailyLimit = '오늘 연습 대결 2번을 다 썼어요.';
   static const botBattleBadge = '연습';
   static const botBattleOpponentLabel = '연습 상대';
   static const botBattleNoEvidence = '봇은 증거 사진을 내지 않아요.';
   static const botBattleOpponentWaiting = '봇은 기간 안 어느 시각에 완료해요.';
   static const botBattleDoneAtLabel = '봇 완료 시각';
-  static const botBattleAutoApproved = '봇은 판정하지 않아 내 사진이 그대로 인정됐어요.';
-  static const botBattleNoJudgment = '연습 대결에는 판정이 없어요. 봇은 사진을 내지 않고, 내 사진은 그대로 인정돼요.';
   static const botBattleWon = '봇보다 먼저 완료했어요.';
   static const botBattleCompletedLoss = '기준은 통과했지만 봇이 먼저 완료했어요.';
   static const botBattleLossNoSubmission = '사진을 내지 않아 봇이 이겼어요.';
@@ -315,6 +311,63 @@ class AppStrings {
   // 대결은 아직 진행 중이고 결과는 cron이 1분 안에 쓴다. 실패가 아니라 사실이라 "다시 시도"도
   // 권하지 않는다(근거는 20261120120100_bot_battle_rpc.sql의 forfeit_battle 머리 주석).
   static const botBattleAlreadySettled = '봇이 이미 완료해서 포기할 수 없어요. 곧 결과가 나와요.';
+
+  // 연습 대결의 판정자 선택(bot-battle-judged). **연습 대결에는 언제나 판정이 있다**(T1) —
+  // 자동 통과가 사라졌으므로 "판정이 없어요"·"그대로 인정됐어요"는 폐기했다.
+  // 가르는 것은 "누가 판정하는가" 하나이고, 그 선택이 동의·한도·캐시·기준의 출처를 함께 끌고 간다.
+  // 두 칸은 **대등하게** 보여야 한다 — 어느 쪽도 권장으로 읽히는 배지·강조 문구를 두지 않는다.
+  static const botBattleScreenTitle = '연습 대결';
+  static const botBattleTitleHint = '10분 안에 할 수 있는 일을 쓰세요';
+  static const botBattleTitleRequired = '무엇을 걸고 연습할지 써 주세요.';
+  static const botBattleJudgeSectionTitle = '판정은 누가 하나요?';
+  static const botBattleJudgeAi = 'AI가 판정';
+  static const botBattleJudgeSelf = '내가 판정';
+  static const botBattleJudgeFactsAi =
+      'AI가 내 사진을 기준으로 판정해요. AI 데이터 제공 동의가 필요하고, 기준은 AI가 만들어 줘요(오늘 남은 기준 생성 횟수를 써요).';
+  static const botBattleJudgeFactsSelf =
+      '내가 내 사진을 보고 직접 판정해요. 동의가 필요 없고, 기준도 내가 써요. 사진으로 증명하기 어려운 일도 할 수 있어요.';
+  // ** 임시 문구 ** — AI 판정(ⓐ)의 앱 쪽을 붙이는 단계에서 **지운다**
+  // (docs/specs/bot-battle-judged/plan.md "임시로 둔 것"). 지금은 서버 RPC만 있고 기준 생성 화면이
+  // 없어, 고를 수는 있어도 시작할 수 없다 — 버튼을 주고 아무 일도 일어나지 않는 쪽이 더 나쁘다.
+  static const botBattleJudgeAiNotReady = 'AI 판정은 아직 준비 중이에요. 지금은 내가 판정으로 연습할 수 있어요.';
+  static const botBattleSelfCriteriaTitle = '내 판정 기준';
+  static const botBattleSelfCriteriaHint = '이 기준으로 내가 직접 판정해요';
+  static String botBattleSelfCriteriaDefaultHint(String line) => '비워 두면 「$line」으로 판정해요.';
+  // 입력 화면의 주 버튼(내가 판정). AI 판정 쪽은 기준을 확정한 뒤에 시작하므로 다른 문구를 쓴다.
+  static const botBattleStartSelf = '시작하기';
+  static const botBattleStartNow = '지금 시작하기';
+  static const botBattleStartNoticeDuration = '시작을 누르면 10분이 흘러요. 그 안에 사진을 내야 해요.';
+  static const botBattleStartNoticeFail = '기준을 통과하지 못하면 시간 안에 내도 져요.';
+  static const botBattleStartNoticeJudgeAi = '봇이 완료하는 시각에 AI가 내 사진을 한 번 판정해요.';
+  static const botBattleStartNoticeJudgeSelf = '사진을 내는 자리에서 바로 내가 판정해요.';
+  // 봇의 비대칭(봇은 검사 없이 완료로 인정되고 내 사진만 판정받는다)을 숨기지 않는다.
+  static const botBattleJudgeNoticeSelf = '봇은 상대가 아니라 시계예요. 판정받는 것은 내 사진이고, 판정하는 사람은 나예요.';
+  static const botBattleJudgeNoticeAi = '봇은 상대가 아니라 시계예요. 판정받는 것은 내 사진이고, 판정하는 것은 AI예요.';
+  // ⓑ의 판정 자리(제출 흐름 안, T16). 선택지는 사람 대결과 **같은 라벨**을 쓴다
+  // (battleJudgmentPassed·battleJudgmentFailed) — 같은 모양이라 "이것은 판정이다"가 형태로 전달된다.
+  static const botBattleSelfJudgeQuestion = '이 사진이 기준을 통과했나요?';
+  // 통과 확인 한 겹(T18, P0). "정말요?" 류가 아니라 **무엇을 통과라고 말하는지**와
+  // **그 판정이 내 것으로 기록된다**는 두 사실만 말한다. 미달에는 확인을 두지 않는다.
+  static const botBattleSelfConfirmTitle = '이 사진이 기준을 통과했다고 판정할까요?';
+  static const botBattleSelfConfirmBody = '내 판정으로 기록돼요. 결과에 "내가 통과라고 판정했어요"가 남아요.';
+  static const botBattleSelfConfirmYes = '통과로 판정하기';
+  static const botBattleSelfConfirmNo = '아직 아닐게요';
+  static const botBattleSelfConfirmBack = '아직 판정하지 않은 상태로 돌아가요.';
+  static const botBattleSelfFailedNotice = '기준에 못 미친다고 판정했어요. 봇이 완료하기 전이면 다시 찍어 판정할 수 있어요.';
+  static const botBattleJudgingAi = 'AI가 내 사진을 보고 있어요. 결과가 나오면 여기에 보여요.';
+  static const botBattleJudgingDone = '판정이 끝났어요. 곧 결과가 나와요.';
+  // 기준 미달 패배. **"사진을 내지 않아 졌다"와 다른 사실이다**(점수는 같다).
+  static const botBattleFailedCriteria = '기준을 통과하지 못해서 졌어요.';
+  static const botBattleVoidedRefund = '오늘의 연습 횟수는 돌아왔어요.';
+  // 판정 출처 줄. 서버가 기록한 verdict_source·meets_criteria에서만 고른다(앱이 추론하지 않는다).
+  static const botBattleVerdictSelfPass = '내가 통과라고 판정했어요.';
+  static const botBattleVerdictSelfFail = '내가 기준에 못 미친다고 판정했어요.';
+  static const botBattleVerdictAi = 'AI가 내 사진을 판정했어요.';
+  static const botBattleJudgeTagAi = 'AI 판정';
+  static const botBattleJudgeTagSelf = '내 판정';
+  static const botBattleLoadSetupFailed = '연습 대결을 준비하지 못했어요.';
+  static const botBattleErrorTitleInvalid = '제목은 1~60자로 써 주세요.';
+  static const botBattleErrorCriteriaInvalid = '기준은 한 줄에 100자까지, 최대 5줄까지 쓸 수 있어요.';
 
   // AI 데이터 제공 동의(제3자 제공·국외 이전). 항목 문구는 decisions.md 48·69번 기준.
   static const aiConsentTitle = 'AI 데이터 제공 동의';
@@ -354,7 +407,12 @@ class AppStrings {
   static const aiConsentWithdrawConfirmTitle = '동의를 철회할까요?';
   static String aiConsentWithdrawImpact(int active, int pending) =>
       '진행 중인 대결 $active개는 모두 포기(패배, -3점) 처리되고 모집 중인 대결 $pending개는 취소돼요.';
-  // 철회는 봇전을 포기 처리하지 않는다(서버 `withdraw_ai_consent`가 `and not is_bot`으로 좁힌다).
+  // 철회는 **AI가 판정하는** 대결만 포기 처리한다(2026-11-27 bot-battle-judged B단계부터 —
+  // 서버 `withdraw_ai_consent`가 `and (not is_bot or bot_judge = 'ai')`로 좁힌다. 그전 조건은
+  // `and not is_bot`이었다). 내가 판정하는 연습 대결은 그대로 이어진다 — 철회는 Google로 나갈
+  // 예정이던 것만 멈춘다.
+  // **아래 문장은 아직 참이다**: AI 판정 연습을 앱에서 시작할 수 없어 `bot_judge='ai'` 행이 생기지
+  // 않는다. 그 길을 켜는 단계(덩어리 4)에서 문장을 `## 확정된 동의 고지 문안`대로 함께 고친다.
   static const aiConsentWithdrawAfter = '다시 동의하기 전까지 사람과 대결할 수 없어요. 진행 중인 연습 대결은 그대로 이어져요.';
   static const aiConsentWithdrawImpactFailed = '진행 중인 대결을 확인하지 못했어요. 잠시 후 다시 시도해주세요.';
   static const aiConsentWithdrawConfirm = '철회하기';

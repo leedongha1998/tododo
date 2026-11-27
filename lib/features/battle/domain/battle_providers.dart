@@ -6,7 +6,7 @@ import '../data/battle.dart';
 import '../data/battle_criteria_repository.dart';
 import '../data/battle_participant.dart';
 import '../data/battle_repository.dart';
-import '../data/bot_battle_topic.dart';
+import '../data/bot_battle_setup.dart';
 import '../data/criteria_check_result.dart';
 import '../data/evidence_camera.dart';
 import '../data/player_card.dart';
@@ -40,10 +40,10 @@ final myRecruitsProvider = FutureProvider.autoDispose<List<Battle>>((ref) async 
   return ref.watch(battleRepositoryProvider).fetchMyRecruits();
 });
 
-/// 연습 대결 주제 목록 + 오늘 남은 횟수. 주제 고르기 화면이 쓰고, 시작에 성공하면 무효화한다
+/// 연습 대결 시작 화면의 사전 값(하루 상한·남은 횟수·기준 기본 문장). 시작에 성공하면 무효화한다
 /// (남은 횟수가 줄어든다).
-final botBattleTopicsProvider = FutureProvider.autoDispose<BotBattleTopics>((ref) {
-  return ref.watch(battleRepositoryProvider).listBotBattleTopics();
+final botBattleSetupProvider = FutureProvider.autoDispose<BotBattleSetup>((ref) {
+  return ref.watch(battleRepositoryProvider).fetchBotBattleSetup();
 });
 
 /// 끝날 때가 된 내 연습 대결을 서버가 지금 정산하게 한다. 종결된 대결 수를 돌려주고,

@@ -8,3 +8,4 @@
 - [제스처 경기장(꾹 누르기 vs 탭) 리뷰 절차](feedback_gesture_arena_review.md) — 경계값 타이밍 probe, 옛 구조 재현으로 느린 탭 회귀, 시맨틱 커스텀 액션은 performAction으로 저장까지 확인
 - [Edge의 관문 호출 vs 흡수되는 호출](feedback_edge_gate_vs_absorbed_calls.md) — 새 RPC를 try/catch 안/밖으로 갈라 세어 "배포 순서 바꿔도 괜찮다"·타임아웃 문구 단정을 검산
 - [SQL 스모크 단언의 거짓 실패·공허 통과](feedback_sql_smoke_false_results.md) — concat_ws(bool)은 t/f, stable 함수를 미참조 서브질의에 넣으면 안 불린다
+- [여러 단계에 걸친 제약 교체 리뷰](feedback_staged_constraint_swap_review.md) — 중간 단계만 적용된 구간에서 새 쓰기가 옛 짝 제약에 걸리는지, 그 구간 스모크가 마지막 단계를 전제하는지

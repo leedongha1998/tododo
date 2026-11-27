@@ -1,4 +1,4 @@
--- 봇전 규칙·스키마 표 테스트 (bot-battle 1단계).
+-- 연습 대결 규칙·스키마 표 테스트 (bot-battle A단계 + bot-battle-judged A단계).
 --
 -- 로컬에 Docker가 없어 원격 DB에 직접 돌린다:
 --   supabase db query --linked -f supabase/tests/bot_battle_rules.sql
@@ -6,29 +6,36 @@
 -- SELECT만 한다(쓰기 없음). 결과는 케이스마다 한 행이고 ok 열이 전부 true여야 한다.
 -- 마지막 행(case_no 99)은 전체 요약이다.
 --
--- ** 1단계(20261120120000)만 적용된 상태에서 돌 수 있어야 한다 ** - 2단계가 만드는 함수
--- (bot_daily_battles_used·start_bot_battle·settle_* 등)를 부르지 않는다. 그쪽은
--- bot_battle_flow_smoke.sql이 본다.
+-- ** 20261127120000(A단계)까지 적용된 상태에서 돌 수 있어야 하고, B·C가 적용된 뒤에도 그대로
+-- 통과해야 한다. ** 그래서 B가 만드는 함수(start_bot_battle_self 등)와 C가 지우는 것
+-- (bot_battle_topics·bot_topic_id)은 **이 파일에 등장하지 않는다** — 그쪽은
+-- bot_battle_flow_smoke.sql이 본다(권한 표는 그 파일의 perm_grants, 주제 테이블 소멸은
+-- perm_topics_table·reveal_battle_bot_cols).
+--
+-- 2026-11-27에 고쳐 썼다: 운영자 주제 묶음 8행 케이스(30~35)와 그 테이블 권한 케이스(54·55)를
+-- 지웠다(T9로 테이블 자체가 사라진다). 대신 판정자 컬럼·두 새 허용값·하루 2회 상한·기본 기준
+-- 문장을 더했다.
 --
 -- 확인하는 것
---   1~6    봇전 점수표(승 +1, 그 밖 -1, 잘못된 값 null) — 오너 결정 2·5
---   7~12   ** 사람 대결 점수표가 한 값도 바뀌지 않았는지 ** (회귀. mutual_judge_rules.sql과
---          같은 값을 한 번 더 고정한다 — 두 파일이 어긋나면 사람 대결 점수가 바뀐 것이다)
---   20~23  봇 계정: 고정 id, profiles 1행, 묘비 아님(deleted_at null), player_stats 0행
---   30~35  주제 seed 8행의 모양·기준 수·기간·정렬·제목
---   40~46  스키마: captured_at 완화, 새 제약 3개·인덱스 2개·컬럼 2개, RLS 켜짐 + 정책 0개
---   50~55  권한: bot_user_id는 authenticated까지(CHECK 식에서 쓴다), 점수표와 주제 테이블은 차단
+--   1~6    연습 대결 점수표가 ** 한 값도 바뀌지 않음 ** (승 +1, 그 밖 -1) — T11
+--   7~12   ** 사람 대결 점수표가 한 값도 바뀌지 않음 ** (회귀. mutual_judge_rules.sql과 같은 값을
+--          한 번 더 고정한다 — 두 파일이 어긋나면 사람 대결 점수가 바뀐 것이다)
+--   20~23  봇 계정: 고정 id, profiles 1행, 묘비 아님, player_stats 0행
+--   30~33  하루 2회 상한 함수와 ⓑ 기본 기준 문장(서버가 유일한 출처다)
+--   40~47  스키마: 판정자 컬럼·제약 넷, 새 허용값 둘(self·deferred), captured_at 완화, 인덱스
+--   50~53  과거·현재 데이터의 불변식: is_bot이면 판정자가 있고, 사람 대결에는 없다
+--   60~63  권한: bot_user_id는 authenticated까지(CHECK 식에서 쓴다), 점수표·상한·기본 문장은 차단
 with
 bot_score_cases (case_no, description, expected, outcome) as (
-  select 1, '봇전 승 +1 (사람 대결은 +3)', '1', 'win'
+  select 1, '연습 승 +1 (사람 대결은 +3)', '1', 'win'
   union all
-  select 2, '봇전 완료한 패배 -1', '-1', 'completed_loss'
+  select 2, '연습 완료한 패배 -1', '-1', 'completed_loss'
   union all
-  select 3, '봇전 완료 못 한 패배 -1 (사람 대결은 -3)', '-1', 'loss'
+  select 3, '연습 완료 못 한 패배·기준 미달 -1 (사람 대결은 -3)', '-1', 'loss'
   union all
-  select 4, '봇전 포기 -1 (사람 대결은 -3)', '-1', 'forfeit'
+  select 4, '연습 포기 -1 (사람 대결은 -3)', '-1', 'forfeit'
   union all
-  select 5, '봇전 draw -1 (도달하지 않지만 null을 돌려주지 않는다)', '-1', 'draw'
+  select 5, '연습 draw -1 (도달하지 않지만 null을 돌려주지 않는다)', '-1', 'draw'
   union all
   select 6, '잘못된 outcome은 null', 'null', '엉뚱한 값'
 ),
@@ -69,89 +76,103 @@ results as (
   select 23, '봇의 player_stats 행은 없다(전적을 집계하지 않는다)', '0',
          (select count(*)::text from public.player_stats where user_id = public.bot_user_id())
 
-  -- 주제 seed
+  -- 하루 2회 상한과 ⓑ 기본 기준 문장
   union all
-  select 30, '활성 주제 8행', '8',
-         (select count(*)::text from public.bot_battle_topics where active)
+  select 30, '하루 상한은 2회다(두 길이 합쳐서 쓴다 — T11)', '2',
+         public.bot_daily_battle_limit()::text
   union all
-  select 31, '모든 주제의 min_criteria가 사람 대결 기준과 같은 모양', 'true',
-         (select bool_and(public.is_criteria_list(min_criteria))::text
-          from public.bot_battle_topics)
+  select 31, 'ⓑ 기본 기준은 사람 대결 기준과 같은 모양이다(화면이 같은 위젯으로 그린다)', 'true',
+         public.is_criteria_list(public.bot_self_criteria_default())::text
   union all
-  select 32, '기준은 주제마다 2개', 'true',
-         (select bool_and(jsonb_array_length(min_criteria) = 2)::text
-          from public.bot_battle_topics where active)
+  select 32, 'ⓑ 기본 기준은 한 줄이다(기준은 언제나 1줄 이상이라 "기준 없음" 분기가 없다)', '1',
+         jsonb_array_length(public.bot_self_criteria_default())::text
   union all
-  select 33, '기간은 5·10·15분 세 종류(긴 기간 없음)', '5,10,15',
-         (select string_agg(d::text, ',' order by d)
-          from (select distinct duration_minutes as d
-                from public.bot_battle_topics where active) x)
-  union all
-  select 34, 'sort_order가 1~8로 겹치지 않는다', '1,2,3,4,5,6,7,8',
-         (select string_agg(sort_order::text, ',' order by sort_order)
-          from public.bot_battle_topics where active)
-  union all
-  select 35, '화면에 보이는 순서(sort_order, created_at)',
-         '설거지하기,책상 정리하기,쓰레기통 비우기,이불 정리하기,신발 정리하기,물 한 컵 마시기,빨래 개기,방 바닥 치우기',
-         (select string_agg(title, ',' order by sort_order, created_at)
-          from public.bot_battle_topics where active)
+  select 33, 'ⓑ 기본 기준 문장의 유일한 출처가 이 함수다(앱은 받아서 보여 준다)',
+         '사진에 내가 하기로 한 일을 끝낸 모습이 보인다',
+         (public.bot_self_criteria_default() ->> 0)
 
   -- 스키마
   union all
-  select 40, 'battle_submissions.captured_at이 null을 받는다(봇 행만)', 'YES',
+  select 40, 'battles.bot_judge 컬럼이 있다(판정자)', '1',
+         (select count(*)::text from information_schema.columns
+          where table_schema = 'public' and table_name = 'battles' and column_name = 'bot_judge')
+  union all
+  select 41, 'battles 연습 대결 제약 4개(판정자 값·판정자 짝·속도전 전용·상대가 봇)', '4',
+         (select count(*)::text from pg_constraint
+          where conrelid = 'public.battles'::regclass
+            and conname in ('battles_bot_judge_check',
+                            'battles_bot_judge_pair_check',
+                            'battles_bot_speed_only_check',
+                            'battles_bot_opponent_check'))
+  union all
+  select 42, '판정자 값은 ai·self·auto 셋뿐이다', 'true',
+         (select (pg_get_constraintdef(oid) like '%''ai''%'
+              and pg_get_constraintdef(oid) like '%''self''%'
+              and pg_get_constraintdef(oid) like '%''auto''%')::text
+          from pg_constraint
+          where conrelid = 'public.battles'::regclass
+            and conname = 'battles_bot_judge_check')
+  union all
+  select 43, '판정자 짝 제약은 "판정자 있음 = 연습 대결"이다', 'true',
+         (select (pg_get_constraintdef(oid) like '%is_bot%')::text
+          from pg_constraint
+          where conrelid = 'public.battles'::regclass
+            and conname = 'battles_bot_judge_pair_check')
+  union all
+  select 44, 'verdict_source에 self가 들어갔다(내가 내 증거를 판정했다)', 'true',
+         (select (pg_get_constraintdef(oid) like '%''self''%')::text
+          from pg_constraint
+          where conrelid = 'public.battle_submissions'::regclass
+            and conname = 'battle_submissions_verdict_source_check')
+  union all
+  select 45, 'min_verdict에 deferred가 들어갔다(봇은 판정하지 않는다)', 'true',
+         (select (pg_get_constraintdef(oid) like '%''deferred''%')::text
+          from pg_constraint
+          where conrelid = 'public.battle_judgments'::regclass
+            and conname = 'battle_judgments_min_verdict_check')
+  union all
+  select 46, 'battle_submissions.captured_at이 null을 받는다(봇 행만)', 'YES',
          (select is_nullable from information_schema.columns
           where table_schema = 'public' and table_name = 'battle_submissions'
             and column_name = 'captured_at')
   union all
-  select 41, 'captured_at null을 봇 행으로 제한하는 CHECK가 있다', '1',
-         (select count(*)::text from pg_constraint
-          where conrelid = 'public.battle_submissions'::regclass
-            and conname = 'battle_submissions_captured_at_check')
-  union all
-  select 42, 'battles 봇전 제약 3개(주제 짝·속도전 전용·상대가 봇)', '3',
-         (select count(*)::text from pg_constraint
-          where conrelid = 'public.battles'::regclass
-            and conname in ('battles_bot_topic_pair_check',
-                            'battles_bot_speed_only_check',
-                            'battles_bot_opponent_check'))
-  union all
-  select 43, 'battles 봇전 조건부 인덱스 2개', '2',
+  select 47, 'battles 연습 대결 조건부 인덱스 2개(정산·계수가 그대로 탄다)', '2',
          (select count(*)::text from pg_indexes
           where schemaname = 'public' and tablename = 'battles'
             and indexname in ('battles_bot_active_idx', 'battles_bot_creator_started_idx'))
+
+  -- 데이터 불변식(백필 포함)
   union all
-  select 44, 'battles 새 컬럼 2개(is_bot·bot_topic_id)', '2',
-         (select count(*)::text from information_schema.columns
-          where table_schema = 'public' and table_name = 'battles'
-            and column_name in ('is_bot', 'bot_topic_id'))
+  select 50, '** 판정자 없는 연습 대결이 없다 **(A단계 백필이 끝났다)', '0',
+         (select count(*)::text from public.battles where is_bot and bot_judge is null)
   union all
-  select 45, 'bot_battle_topics는 RLS가 켜져 있다', 'true',
-         (select relrowsecurity::text from pg_class
-          where oid = 'public.bot_battle_topics'::regclass)
+  select 51, '** 판정자가 붙은 사람 대결이 없다 **(가장 위험한 전파의 바닥)', '0',
+         (select count(*)::text from public.battles where not is_bot and bot_judge is not null)
   union all
-  select 46, '** 정책이 0개인 것이 정답이다 ** (읽는 경로를 RPC 하나로 못박는다)', '0',
-         (select count(*)::text from pg_policies
-          where schemaname = 'public' and tablename = 'bot_battle_topics')
+  select 52, '연습 대결은 전부 속도전이다(품질전 연습은 성립하지 않는다)', '0',
+         (select count(*)::text from public.battles where is_bot and type <> 'speed')
+  union all
+  select 53, '사진 없는 제출은 봇 행뿐이다', '0',
+         (select count(*)::text from public.battle_submissions
+          where captured_at is null and user_id <> public.bot_user_id())
 
   -- 권한
   union all
-  select 50, 'authenticated는 bot_user_id를 실행할 수 있다(CHECK 식에서 쓴다)', 'true',
+  select 60, 'authenticated는 bot_user_id를 실행할 수 있다(CHECK 식에서 쓴다)', 'true',
          has_function_privilege('authenticated', 'public.bot_user_id()', 'execute')::text
   union all
-  select 51, 'anon은 bot_user_id를 실행할 수 없다', 'false',
+  select 61, 'anon은 bot_user_id를 실행할 수 없다', 'false',
          has_function_privilege('anon', 'public.bot_user_id()', 'execute')::text
   union all
-  select 52, 'authenticated는 봇전 점수표를 실행할 수 없다', 'false',
-         has_function_privilege('authenticated', 'public.bot_outcome_score_delta(text)', 'execute')::text
+  select 62, 'authenticated는 연습 점수표·하루 상한을 실행할 수 없다', 'false/false',
+         concat_ws('/',
+           has_function_privilege('authenticated', 'public.bot_outcome_score_delta(text)', 'execute')::text,
+           has_function_privilege('authenticated', 'public.bot_daily_battle_limit()', 'execute')::text)
   union all
-  select 53, 'anon은 봇전 점수표를 실행할 수 없다', 'false',
-         has_function_privilege('anon', 'public.bot_outcome_score_delta(text)', 'execute')::text
-  union all
-  select 54, 'authenticated는 주제 테이블을 직접 읽을 수 없다', 'false',
-         has_table_privilege('authenticated', 'public.bot_battle_topics', 'select')::text
-  union all
-  select 55, 'anon은 주제 테이블을 직접 읽을 수 없다', 'false',
-         has_table_privilege('anon', 'public.bot_battle_topics', 'select')::text
+  select 63, 'anon·authenticated는 기본 기준 문장을 직접 읽을 수 없다(RPC로만 받는다)', 'false/false',
+         concat_ws('/',
+           has_function_privilege('anon', 'public.bot_self_criteria_default()', 'execute')::text,
+           has_function_privilege('authenticated', 'public.bot_self_criteria_default()', 'execute')::text)
 )
 select case_no, description, expected, actual, expected = actual as ok
 from results

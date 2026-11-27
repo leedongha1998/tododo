@@ -15,6 +15,11 @@
 // 제출 즉시 판정하지 않는다. 판정은 마감(또는 양쪽 제출) 뒤 상호 판정 창에서 일어나고,
 // 그 창을 여닫는 cron과 AI 재판정은 2·3단계의 DB 함수·judge-dispute Edge Function이 맡는다.
 //
+// ** 배포 순서 주의: 이 함수는 20261127120100(bot-battle-judged B단계) 적용 ** 뒤 ** 에 배포한다. **
+// 아래에서 p_self_verdict를 **언제나** 보내므로, 4인자 accept_submission만 있는 동안 배포하면
+// PostgREST가 그 인자 집합을 가진 함수를 찾지 못해 ** 사람 대결 제출까지 전부 실패한다. **
+// 반대 방향(B만 적용 + 옛 Edge)은 안전하다 — 다섯째 인자에 기본값이 있어 옛 호출이 그대로 받아진다.
+//
 // 보내지 않는 것: 사용자 id·이름, 상대 정보, 점수.
 
 import { getUserId, serviceClient } from '../_shared/auth.ts';
@@ -62,6 +67,10 @@ Deno.serve(async (req: Request): Promise<Response> => {
     p_battle_id: request.battleId,
     p_object_path: request.objectPath,
     p_captured_at: request.capturedAt,
+    // 연습 대결(내가 판정)의 판정 입력. 그 길이 아니면 null이고, 짝이 맞는지는 서버가 본다
+    // (bot_judge=self인데 null이면 거부, 그 밖인데 값이 있으면 거부 — 사람 대결에 자기 판정이
+    // 끼어드는 길을 닫는다). 제출과 판정이 **한 트랜잭션**이라 판정되지 않은 제출이 생기지 않는다.
+    p_self_verdict: request.selfVerdict,
   });
 
   if (acceptError) {

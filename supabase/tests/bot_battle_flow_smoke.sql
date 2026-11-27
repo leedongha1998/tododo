@@ -1,134 +1,178 @@
--- 봇전 전체 흐름 스모크 테스트 (bot-battle 2단계).
+-- 연습 대결 전체 흐름 스모크 (bot-battle-judged B·C단계).
 --
 -- 로컬에 Docker가 없어 원격 DB에 직접 돌린다:
 --   supabase db query --linked -f supabase/tests/bot_battle_flow_smoke.sql
 --
--- Gemini는 한 번도 부르지 않는다(부를 자리가 없다 - 그것이 이 기능의 합격선이다).
 -- 마지막에 일부러 예외를 던져 트랜잭션 전체를 롤백하므로 실제 데이터는 남지 않는다. 결과:
 --   SMOKE RESULT ok=true                    -> 통과
 --   SMOKE RESULT ok=false FAILURES: ...     -> 어긋난 항목(기대값/실제값)
 --
--- ** 같은 트랜잭션에서는 now()가 고정이다. ** 그래서 "시간이 흘렀다"는 것은 행의 시각을 과거로
--- 미는 방식으로 흉내 낸다(봇의 submitted_at을 당겨 t_bot 경과를, 사용자의 submitted_at을 더
--- 당겨 "봇보다 먼저 냈다"를). pg_sleep으로는 차이가 생기지 않는다. 그래서 "교체하면 제출 시각이
--- 갱신된다"도 **일부러 과거로 민 값이 now()로 되돌아오는지**로 본다.
+-- ** B 직후와 C 직후 둘 다에서 통과한다. ** C가 지우는 것을 보는 두 키(perm_topics_table·
+-- reveal_battle_bot_cols)는 기대값을 `to_regclass('public.bot_battle_topics')`로 갈라 잡는다
+-- (2026-11-27 reviewer 경고 1 — "원래 실패하는 둘"을 사람이 기억하는 상태를 만들지 않는다).
 --
--- settle_due_bot_battles()·settle_expired_battles()·close_expired_judging_windows()는 전역을
--- 훑으므로 반환값은 '1 이상'으로만 본다(원격에 다른 사용자의 밀린 대결이 있으면 더 클 수 있다).
--- 바뀐 행은 롤백된다.
+-- ** 이 파일은 2026-11-27에 다시 썼다. ** 앞 판(bot-battle)은 "운영자 주제 묶음 + 자동 승인"을
+-- 고정했는데 그 둘이 사라졌다(T9·T1). 지금 고정하는 것은 ** 판정이 있다는 것 ** 이다.
 --
--- ** 예외를 잡는 블록은 그 안의 DB 변경을 되돌린다. ** PL/pgSQL의 begin … exception 블록은
--- 서브트랜잭션이라, "거부되는지"를 보려고 감싼 호출이 **거부되기 전에 한 일까지** 함께 사라진다.
--- 그래서 섹션 3은 두 사실을 **두 단계로 나눠** 본다 - 포기가 거부되는 것(forfeit_refused)과,
--- 그 판이 포기 패배가 아니라 승리로 끝나는 것(forfeit_shape·forfeit_outcome). forfeit_battle이
--- 거부 전에 돌린 정산이 예외와 함께 되돌아가므로, 블록을 빠져나온 뒤 settle_bot_battle을 한 번
--- 더 불러 같은 상태를 다시 만든 다음 모양을 읽는다(그 둘은 같은 입력에 같은 결과를 낸다 -
--- submitted_at은 이미 과거에 찍힌 값이고 정산은 그 값을 만지지 않는다).
+-- ## 전제가 되는 함정 넷 (앞 판에서 비싸게 배운 것)
+--   1. ** 같은 트랜잭션에서는 now()가 고정이다. ** "시간이 흘렀다"는 행의 시각을 과거로 미는
+--      방식으로 흉내 낸다(봇의 submitted_at을 당겨 t_bot 경과를, 내 submitted_at을 더 당겨
+--      "봇보다 먼저 냈다"를). pg_sleep으로는 차이가 생기지 않는다.
+--   2. ** 예외를 잡는 블록은 그 안의 DB 변경을 되돌린다 ** (서브트랜잭션). 그래서 "거부되는지"를
+--      보려고 감싼 호출은 거부 전에 한 일까지 함께 사라진다.
+--   3. ** 정산 호출을 jsonb_build_object 밖으로 뺀다. ** 같은 statement 안에 두면 뒤따르는 읽기가
+--      statement 시작 시점 스냅샷을 보아 정산 **전** 상태를 읽는다(2026-11-24에 두 키가 그렇게
+--      어긋났다).
+--   4. ** 하루 상한이 2회다. ** 한 사용자로 여러 판을 치러야 하므로, 시작한 판은 바로
+--      started_at을 어제로 밀어 그날의 계수에서 뺀다(limit_* 절만 예외 — 거기서 계수를 본다).
 --
--- 확인하는 것 (design.md §14 "bot_battle_flow_smoke.sql 필수 확인" 1~15과 1:1 + 리뷰 지적 W1·W3)
---   start_*        시작 1판의 모양: active·speed·마감·기준 복사·참가자 2행·사진 없는 봇 제출 행
---   tbot_*         t_bot이 기간의 50~85%, 마감보다 앞, 사용자에게 보이지 않음
---   limit_*        하루 3회, 4번째 거부, KST 경계로 초기화, 종결 뒤에도 돌아오지 않음
---                  (포기해도 돌아오지 않는다는 검사는 forfeit_idle_limit_used에 있다)
---   replace_*      t_bot 전 교체 가능 + 제출 시각 갱신 / t_bot 뒤 SUBMISSION_LOCKED
---   win_*          봇보다 먼저 냄 -> 승리 +1, 전적 카운터는 그대로, 봇 점수 행 없음
---   cl_*           t_bot 뒤 첫 제출 -> **그 트랜잭션에서** 종결, 완료한 패배 -1
---   loss_*         미제출 + 마감 -> 완료 못 한 패배 -1, 봇의 판정 행은 만들지 않는다
---   forfeit_*      ** W1 회귀 **: 어긋남 구간(t_bot은 지났고 아직 정산되지 않은 구간)의 포기는
---                  BOT_ALREADY_SETTLED로 거부되고, 그 판은 포기 패배(-1)가 아니라 승리(+1)로 끝난다
---   forfeit_idle_* 진짜 포기(t_bot 전): 봇이 승자, 포기 -1, 알림 0행, 그날 횟수는 돌아오지 않는다
---   evidence_*     ** 증거 규칙은 봇전에서도 그대로다 **: 사진 경로·촬영 시각이 없으면 거부되고
---                  CAPTURED_BEFORE_START·CAPTURE_TIME_MISMATCH가 그대로 난다
---   judge_*        ** W3 음성 테스트 **: 봇전에 'reject'가 들어가는 것을 막는 것은 벽 두 겹
---                  (JUDGING_NOT_OPEN·ALREADY_JUDGED)뿐이다 + 벽을 치우면 재판정 잡이 실제로
---                  생긴다는 양성 대조
---   safety_*       안전망: 창이 열린 채 종결에 실패해도 close_expired_judging_windows가 같은
---                  결론(승리 +1)을 낸다(design §3.1 B10 — 한 번도 돌려 본 적이 없었다)
---   idle_*         t_bot 전에는 정산 RPC가 0을 돌려주고 상태를 바꾸지 않는다(오너 결정 6)
---   reveal_*       공개 범위: t_bot 전 1행(내 것만), 종결 후 2행
---   judgment_*     자동 승인 2행(auto/approve), verdict_source='auto'
---   notify_*       finished 하나뿐, 봇 수신 0행, judge_turn·submitted·matched 0행
---   gate_*         ** 합격선 **: 증서·호출 원장·캐시·재판정 잡에 행이 생기지 않는다
---   consent_*      동의 없이 시작·제출·종결 가능 / 사람 대결은 여전히 막힘 / 철회가 봇전을 건드리지 않음
---   delete_*       탈퇴하면 진행 중 봇전이 cancelled, 점수 변동 없음
---   expose_*       get_player_card(봇) 거부, 모집 목록에 봇이 없음
---   perm_*         내부 함수는 anon·authenticated에서 거부, 앱 RPC는 허용, 주제 테이블은 0행
---   human_*        ** 사람 대결 회귀 **: +3 / -1과 전적 카운터 증가가 그대로다
+-- ## 확인하는 것 (design.md §10.1의 1~12·18~27과 1:1)
+--   start_self_*      1. 시작 1판의 모양: active·speed·bot_judge=self·마감 = 시작+10분,
+--                        제목·기준 복사, 참가자 2행, 사진 없는 봇 제출 행(t_bot 300~510초·마감 전),
+--                        알림 0행
+--   start_self_default_* 2. 기준을 null/[]/공백으로 주면 서버의 기본 문장 한 줄이 들어간다
+--   start_self_invalid_* 3. 빈 제목·공백·61자·6줄·101자 거부 + 거부가 행을 남기지 않는다
+--   start_ai_*        4. 증서로 시작하면 bot_judge=ai, 증서가 소비되고 재사용은 거부된다
+--                        (ⓐ의 **판정 흐름**은 덩어리 3 — 아래 "다루지 않는 것")
+--   limit_*           5. 하루 2회를 두 길이 합쳐서 쓴다 / KST 경계 초기화 / 포기 미반환 / voided 반환
+--   self_win_*        6. 통과 + t_bot 전 -> 승 +1, 승/패 카운터는 그대로, 잡 0행
+--   reveal_*          22. t_bot 전 1행(내 것만) / 종결 후 2행 / battles에 t_bot 칸이 없다
+--   self_cl_*         7. 통과 + t_bot 뒤 -> 완료한 패배 -1 (그 트랜잭션에서 종결)
+--   self_fail_*       8. 미달 -> 패배 -1, verdict_source='self', ** 잡 0행 ** (ⓑ에 AI가 없다)
+--   self_none_*       9. 미제출 + 마감 -> 패배 -1
+--   self_required_*  10. 판정 없이 제출하면 거부된다(= "판정되지 않은 제출"이 만들어지지 않는다)
+--   self_forbidden_* 11. 사람 대결·AI 판정에 자기 판정을 넣으면 거부된다(가장 위험한 전파)
+--   replace_*        12. 미달 -> 다시 찍어 통과(제출 시각 갱신) / t_bot 뒤 교체는 잠김
+--   forfeit_*        18. 포기 -> 봇 승, forfeit -1, 잡 0행, 봇에게 알림 0행
+--   wall_*           19. 연습 대결에 submit_judgment는 BOT_NO_JUDGMENT로 막힌다(새 벽)
+--   safety_*         20. 판정 기한 경과 자동 승인이 ** 내 결론을 덮지 않는다 ** (아래 주의)
+--   defense_*        21. 결론 없는 ⓑ 제출을 만들어 두면 창이 열릴 때 false로 적히고 종결된다
+--   consent_*        23. 동의 0행으로 ⓑ 전 과정 통과, ⓐ 시작은 CONSENT_REQUIRED,
+--                        철회가 ** ⓐ만 ** 포기 처리하고 개수·제목이 ⓑ를 세지 않는다
+--   delete_*         24. 탈퇴 -> 진행 중 연습이 승자 없이 cancelled, 점수 변동 0
+--   expose_*         25. get_player_card(봇) 거부, 모집 목록에 봇·연습 0건
+--   perm_*           26. anon은 시작 RPC를 부를 수 없다 / 주제 테이블이 사라졌다
+--   human_*          27. 사람 대결 회귀: +3/-1, 전적 카운터, verdict_source='opponent',
+--                        불복이 잡을 만드는 조건 그대로, ** 'deferred'는 사람이 넣을 수 없다 **
+--   schema_*         A단계 제약 셋이 잘못된 값을 거부한다
+--   gate_*           ⓑ가 AI와 닿는 테이블에 행을 남기지 않는다
+--
+-- ## safety_*의 기대가 design §10.1-20의 문장과 다르다 (의도된 차이)
+-- 그 문장("판정 행 없이 judging에 세우고 기한을 넘기면 ⓑ가 통과되지 않는다")은
+-- close_expired_judging_windows의 코드와 어긋난다 — 그 함수는 **빠진 판정 행을 넣으면서** 상대
+-- 제출을 meets_criteria=true로 만든다. 지켜 주는 것은 그 함수가 아니라
+-- ** open_judging_window가 봇의 deferred 행을 같은 트랜잭션에 함께 넣는 것 ** 이다(그래서
+-- on conflict do nothing이 걸려 if found가 거짓이 된다). 그래서 이 절은 **도달 가능한 상태**를
+-- 본다: 판정 행이 있는 ⓑ가 judging에 남아 기한을 넘겨도 내 미달 결론이 통과로 바뀌지 않는다.
+--
+--   ai_pending_*     13. ** ⓐ는 판정 창에 머물고 재판정 잡이 딱 1건 생긴다 **(resolve_battle의
+--                        새 조건식 자체의 회귀 — 틀려서 잡이 생기지 않으면 ⓐ가 judging에 영구히
+--                        갇힌다). resolve_battle을 다시 불러도 1건(멱등)
+--   ai_none_*        17. ⓐ 미제출 + 마감 -> 패배 -1, ** 잡 0행 **(판정 호출 0회)
+--
+-- ## 이 파일이 다루지 않는 것 (덩어리 3에서 더한다)
+--   ** 14~16번만 빠진다 **(ai_pass·ai_fail / ai_once / ai_void): 그 셋은
+--   record_min_criteria_verdict로 AI 결과를 적어야 하고 그 함수가 **임대 토큰**을 요구하므로
+--   claim_ai_judgment까지 끌고 와야 한다(기존 ai_rejudgment_smoke.sql의 모양을 따른다).
+--   ** 13·17은 토큰이 필요 없어 이번에 넣었다 ** — 2026-11-27 reviewer 차단 2가 그 구분을 짚었다
+--   (앞 판 주석은 13~17을 뭉뚱그려 "토큰이 필요하다"고 적어 틀렸다).
 do $$
 declare
   v_bot uuid := public.bot_user_id();
-  v_a uuid := gen_random_uuid();   -- 동의한 사용자(대부분의 경로)
+  v_a uuid := gen_random_uuid();   -- 동의한 사용자(ⓑ 대부분의 경로)
   v_b uuid := gen_random_uuid();   -- 동의하지 않은 사용자
   v_c uuid := gen_random_uuid();   -- 사람 대결 회귀 - 생성자
   v_d uuid := gen_random_uuid();   -- 사람 대결 회귀 - 참가자
   v_e uuid := gen_random_uuid();   -- 탈퇴 사용자
+  v_f uuid := gen_random_uuid();   -- 하루 2회 계수 전용(다른 절의 밀기에 영향받지 않게 분리)
+  v_g uuid := gen_random_uuid();   -- 철회 범위 전용(ⓑ와 ⓐ를 함께 들고 있어야 한다)
 
-  v_topic uuid;
-  v_dur integer;
-  v_topic_min jsonb;
-  v_topic_title text;
+  v_title text := '설거지하기';
+  v_crit jsonb := '["싱크대 안에 씻지 않은 그릇이나 컵이 보이지 않는다", "싱크대 바닥에 음식물 찌꺼기가 남아 있지 않다"]'::jsonb;
 
-  v_b_win uuid;    -- 승리
-  v_b_cl uuid;     -- 완료한 패배
-  v_b_lock uuid;   -- 교체 -> 잠김 -> 포기
-  v_b_loss uuid;   -- 완료 못 한 패배
-  v_b_idle uuid;   -- t_bot 전에 멈춰 있는 판
-  v_b_nc uuid;     -- 동의하지 않은 사용자의 판
-  v_b_del uuid;    -- 탈퇴로 취소되는 판
-  v_b_judge uuid;  -- W3: 'reject'가 들어갈 수 있는지(벽 두 겹 + 양성 대조)
-  v_b_safe uuid;   -- 안전망: close_expired_judging_windows가 같은 결론을 내는지
-  v_h uuid;        -- 사람 대결
+  v_b_win uuid;       -- ⓑ2 승
+  v_b_cl uuid;        -- ⓑ3 완료한 패배
+  v_b_fail uuid;      -- ⓑ4 기준 미달 패배
+  v_b_none uuid;      -- ⓑ1 미제출
+  v_b_rep uuid;       -- T17 교체
+  v_b_req uuid;       -- 판정 없는 제출 거부
+  v_b_fbd uuid;       -- 자기 판정 금지(사람 대결)
+  v_b_ai uuid;        -- ⓐ 시작 모양 + 13번(판정 창에 머물고 잡 1건)
+  v_b_ai_none uuid;   -- ⓐ 17번(미제출 + 마감)
+  v_b_def uuid;       -- §1.5 방어선
+  v_b_safe uuid;      -- 판정 기한 경과 안전망
+  v_b_wall uuid;      -- submit_judgment 벽
+  v_b_fft uuid;       -- 포기
+  v_b_nc uuid;        -- 동의 없는 사용자의 ⓑ
+  v_b_del uuid;       -- 탈퇴로 취소되는 판
+  v_g_self uuid;      -- 철회: 그대로 남는 ⓑ
+  v_g_ai uuid;        -- 철회: 포기되는 ⓐ
+  v_h uuid;           -- 사람 대결(상호 승인)
+  v_h_ai uuid;        -- 사람 대결(불복 -> 잡 생성)
+  v_f_1 uuid;
+  v_f_2 uuid;
+
+  v_check_ai uuid;
+  v_check_q uuid;        -- 품질전 증서(ⓐ는 speed 증서만 받는다)
+  v_check_none uuid;     -- 17번용
+  v_check_limit uuid;
+  v_check_g uuid;
+  v_check_consent uuid;
+
+  -- C단계가 적용됐는지. 이 파일은 B 직후와 C 직후 둘 다에서 통과해야 하므로, C가 지우는 것을 보는
+  -- 두 키의 기대값을 이 값으로 갈라 잡는다(reviewer 경고 1).
+  v_topics_gone boolean := to_regclass('public.bot_battle_topics') is null;
 
   v_base_cache integer;
   v_base_jobs integer;
-  v_topics jsonb;
+  v_setup jsonb;
   v_accept jsonb;
   v_impact jsonb;
   v_withdraw jsonb;
-  v_limits jsonb;
-  v_sub_id bigint;
-  v_sub_id2 bigint;
+  v_default_line text;
   v_ratio_ok boolean := true;
-  v_settle_due integer;
+  v_settle_one text;
   v_settle_exp integer;
-  v_settle_idle integer;
-  v_settle_perm integer;
-  v_closed_judging integer;
-  v_judge_gap text;
+  v_closed integer;
   v_reveal_before integer := -1;
   v_reveal_after integer := -1;
-  v_topics_rows integer := -1;
-  v_recruit_bot integer;
-
-  v_limit_4th text := '(거부되지 않음)';
-  v_limit_after_settle text := '(거부되지 않음)';
-  v_lock_err text := '(거부되지 않음)';
-  v_forfeit_err text := '(거부되지 않음)';
-  v_consent_settle text;
-  v_ev_captured_null text := '(거부되지 않음)';
-  v_ev_path_empty text := '(거부되지 않음)';
-  v_ev_before_start text := '(거부되지 않음)';
-  v_ev_mismatch text := '(거부되지 않음)';
-  v_judge_finished text := '(거부되지 않음)';
-  v_judge_forced text := '(거부되지 않음)';
-  v_create_err text := '(거부되지 않음)';
-  v_join_err text := '(거부되지 않음)';
-  v_card_err text := '(거부되지 않음)';
-  v_perm_start_anon text := '(거부되지 않음)';
-  v_perm_due text := '(거부되지 않음)';
-  v_perm_one text := '(거부되지 않음)';
-  v_perm_used text := '(거부되지 않음)';
-  v_perm_score text := '(거부되지 않음)';
-  v_perm_topics text := '(거부됨)';
-  v_perm_settle_mine text := '(거부됨)';
+  v_reveal_judge text := '(못 읽음)';
   v_hint text;
+  v_rep_at timestamptz;
+
+  v_err_title_empty text := '(거부되지 않음)';
+  v_err_title_blank text := '(거부되지 않음)';
+  v_err_title_long text := '(거부되지 않음)';
+  v_err_crit_rows text := '(거부되지 않음)';
+  v_err_crit_long text := '(거부되지 않음)';
+  v_err_reuse text := '(거부되지 않음)';
+  v_err_quality text := '(거부되지 않음)';
+  v_err_required text := '(거부되지 않음)';
+  v_err_fbd_human text := '(거부되지 않음)';
+  v_err_fbd_ai text := '(거부되지 않음)';
+  v_err_locked text := '(거부되지 않음)';
+  v_err_limit_self text := '(거부되지 않음)';
+  v_err_limit_ai text := '(거부되지 않음)';
+  v_err_consent_ai text := '(거부되지 않음)';
+  v_err_wall_judging text := '(거부되지 않음)';
+  v_err_wall_finished text := '(거부되지 않음)';
+  v_err_deferred text := '(거부되지 않음)';
+  v_err_card text := '(거부되지 않음)';
+  v_err_perm_anon text := '(거부되지 않음)';
+  v_err_judge_bad text := '(거부되지 않음)';
+  v_err_source_bad text := '(거부되지 않음)';
+  v_err_verdict_bad text := '(거부되지 않음)';
+  v_err_pair_null text := '(거부되지 않음)';
+  v_err_pair_human text := '(거부되지 않음)';
+
+  v_recruit_bot integer := -1;
 
   v_actual jsonb := '{}'::jsonb;
   v_expected jsonb;
   v_diff text;
 begin
   -- -------------------------------------------------------------------------
-  -- 0. 합격선 기준선. 사용자 식별 칸이 없는 두 테이블은 전체 수의 변화로 본다.
+  -- 0. 기준선 + 사용자 일곱. 사용자 칸이 없는 두 테이블은 전체 수의 변화로 본다.
   -- -------------------------------------------------------------------------
   select count(*) into v_base_cache from public.criteria_cache;
   select count(*) into v_base_jobs from public.ai_judgment_jobs;
@@ -136,18 +180,22 @@ begin
   insert into auth.users (id, instance_id, aud, role, email, raw_user_meta_data, created_at, updated_at)
   values
     (v_a, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated',
-     'bot-smoke-a@example.invalid', '{"full_name":"봇스모크A"}'::jsonb, now(), now()),
+     'judged-smoke-a@example.invalid', '{"full_name":"판정스모크A"}'::jsonb, now(), now()),
     (v_b, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated',
-     'bot-smoke-b@example.invalid', '{"full_name":"봇스모크B"}'::jsonb, now(), now()),
+     'judged-smoke-b@example.invalid', '{"full_name":"판정스모크B"}'::jsonb, now(), now()),
     (v_c, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated',
-     'bot-smoke-c@example.invalid', '{"full_name":"봇스모크C"}'::jsonb, now(), now()),
+     'judged-smoke-c@example.invalid', '{"full_name":"판정스모크C"}'::jsonb, now(), now()),
     (v_d, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated',
-     'bot-smoke-d@example.invalid', '{"full_name":"봇스모크D"}'::jsonb, now(), now()),
+     'judged-smoke-d@example.invalid', '{"full_name":"판정스모크D"}'::jsonb, now(), now()),
     (v_e, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated',
-     'bot-smoke-e@example.invalid', '{"full_name":"봇스모크E"}'::jsonb, now(), now());
+     'judged-smoke-e@example.invalid', '{"full_name":"판정스모크E"}'::jsonb, now(), now()),
+    (v_f, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated',
+     'judged-smoke-f@example.invalid', '{"full_name":"판정스모크F"}'::jsonb, now(), now()),
+    (v_g, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated',
+     'judged-smoke-g@example.invalid', '{"full_name":"판정스모크G"}'::jsonb, now(), now());
 
-  -- 하한 0에 걸려 점수 변화가 가려지지 않게 10점에서 시작한다(v_b만 0점에서 시작해 +1을 본다).
-  update public.player_stats set score = 10 where user_id in (v_a, v_c, v_d, v_e);
+  -- 하한 0에 걸려 점수 변화가 가려지지 않게 10점에서 시작한다(v_b만 0점에서 +1을 본다).
+  update public.player_stats set score = 10 where user_id in (v_a, v_c, v_d, v_e, v_f, v_g);
 
   perform set_config('request.jwt.claims', json_build_object('sub', v_a, 'role', 'authenticated')::text, true);
   perform public.give_ai_consent('2026-09-14');
@@ -157,215 +205,278 @@ begin
   perform public.give_ai_consent('2026-09-14');
   perform set_config('request.jwt.claims', json_build_object('sub', v_e, 'role', 'authenticated')::text, true);
   perform public.give_ai_consent('2026-09-14');
+  perform set_config('request.jwt.claims', json_build_object('sub', v_f, 'role', 'authenticated')::text, true);
+  perform public.give_ai_consent('2026-09-14');
+  perform set_config('request.jwt.claims', json_build_object('sub', v_g, 'role', 'authenticated')::text, true);
+  perform public.give_ai_consent('2026-09-14');
   -- v_b는 동의하지 않는다(아래 consent_* 항목).
 
-  select id, duration_minutes, min_criteria, title
-  into v_topic, v_dur, v_topic_min, v_topic_title
-  from public.bot_battle_topics
-  where active
-  order by sort_order
-  limit 1;
-
   -- -------------------------------------------------------------------------
-  -- 1. 주제 목록 + 시작 3판
+  -- 1. 시작 모양 (내가 판정) + 시작 화면이 받는 값
   -- -------------------------------------------------------------------------
   perform set_config('request.jwt.claims', json_build_object('sub', v_a, 'role', 'authenticated')::text, true);
 
-  v_topics := public.list_bot_battle_topics();
+  v_setup := public.get_bot_battle_setup();
+  v_default_line := (v_setup -> 'default_criteria' ->> 0);
 
-  v_b_win := public.start_bot_battle(v_topic);
-  v_b_cl := public.start_bot_battle(v_topic);
-  v_b_lock := public.start_bot_battle(v_topic);
+  v_b_win := public.start_bot_battle_self(v_title, v_crit);
 
-  -- t_bot 검사는 **행을 만지기 전에** 해야 한다(아래에서 started_at·submitted_at을 민다).
-  select v_ratio_ok and bool_and(
-           extract(epoch from (s.submitted_at - b.started_at)) >= b.duration_minutes * 60 * 0.50
-       and extract(epoch from (s.submitted_at - b.started_at)) <= b.duration_minutes * 60 * 0.85
+  -- t_bot 검사는 **행을 만지기 전에** 한다(아래에서 started_at·submitted_at을 민다).
+  -- 10분 고정이므로 구간은 300~510초다.
+  select bool_and(
+           extract(epoch from (s.submitted_at - b.started_at)) >= 300
+       and extract(epoch from (s.submitted_at - b.started_at)) <= 510
        and s.submitted_at < b.deadline_at
        and s.object_path is null
        and s.captured_at is null)
   into v_ratio_ok
   from public.battles b
   join public.battle_submissions s on s.battle_id = b.id and s.user_id = v_bot
-  where b.id in (v_b_win, v_b_cl, v_b_lock);
+  where b.id = v_b_win;
 
   v_actual := v_actual || jsonb_build_object(
-    'start_topics_limit', (v_topics ->> 'daily_limit'),
-    'start_topics_left', (v_topics ->> 'daily_left'),
-    'start_topics_count', jsonb_array_length(v_topics -> 'topics')::text,
-    'start_topics_first', (v_topics -> 'topics' -> 0 ->> 'title'),
-    'start_topics_keys', (select string_agg(k, ',' order by k)
-                          from jsonb_object_keys(v_topics -> 'topics' -> 0) k),
-    'start_shape', (select concat_ws('/', b.type, b.status, b.is_bot::text,
-                                     (b.opponent_id = v_bot)::text,
-                                     (b.bot_topic_id = v_topic)::text,
-                                     b.duration_minutes::text,
-                                     b.criteria_version::text,
-                                     (b.superiority_criteria is null)::text,
-                                     (b.deadline_at = b.started_at
-                                        + make_interval(mins => b.duration_minutes))::text,
-                                     (b.min_criteria = v_topic_min)::text,
-                                     (b.title = v_topic_title)::text,
-                                     (b.forfeited_by is null)::text)
-                    from public.battles b where b.id = v_b_win),
-    'start_participants', (select count(*)::text from public.battle_participants
-                           where battle_id = v_b_win),
-    'start_bot_hidden', (select has_submitted::text from public.battle_participants
-                         where battle_id = v_b_win and user_id = v_bot),
-    'start_bot_submission', (select count(*)::text from public.battle_submissions
-                             where battle_id = v_b_win and user_id = v_bot),
-    'start_user_submission', (select count(*)::text from public.battle_submissions
-                              where battle_id = v_b_win and user_id = v_a)
+    'start_setup_limit', (v_setup ->> 'daily_limit'),
+    'start_setup_left', (v_setup ->> 'daily_left'),
+    'start_setup_default_rows', jsonb_array_length(v_setup -> 'default_criteria')::text,
+    'start_self_shape', (select concat_ws('/', b.type, b.status, b.bot_judge, b.is_bot::text,
+                                          (b.opponent_id = v_bot)::text, b.duration_minutes::text)
+                         from public.battles b where b.id = v_b_win),
+    'start_self_copied', (select concat_ws('/', b.title, (b.min_criteria = v_crit)::text,
+                                           (b.superiority_criteria is null)::text,
+                                           b.criteria_version::text)
+                          from public.battles b where b.id = v_b_win),
+    'start_self_deadline', (select (b.deadline_at = b.started_at + interval '10 minutes')::text
+                            from public.battles b where b.id = v_b_win),
+    'start_self_participants', (select count(*)::text from public.battle_participants
+                                where battle_id = v_b_win),
+    'start_self_bot_row', (select concat_ws('/', count(*)::text,
+                                            bool_and(object_path is null)::text,
+                                            bool_and(captured_at is null)::text)
+                           from public.battle_submissions
+                           where battle_id = v_b_win and user_id = v_bot),
+    -- 봇의 has_submitted는 판정 창이 열릴 때까지 거짓이다(t_bot이 새면 공개 범위가 깨진다).
+    'start_self_bot_flag', (select has_submitted::text from public.battle_participants
+                            where battle_id = v_b_win and user_id = v_bot),
+    'start_self_notify', (select count(*)::text from public.notification_outbox
+                          where battle_id = v_b_win),
+    'tbot_ratio_ok', v_ratio_ok::text
+  );
+
+  -- 함정 4: 시작한 판은 바로 어제로 밀어 그날의 계수를 비운다(마감은 그대로 미래에 둔다).
+  update public.battles set started_at = started_at - interval '1 day' where id = v_b_win;
+
+  -- -------------------------------------------------------------------------
+  -- 2. 기준은 선택 입력이다 — 비우면 서버의 기본 문장 한 줄
+  -- -------------------------------------------------------------------------
+  -- 세 가지 "비움"을 모두 같은 결과로 본다: null / 빈 배열 / 공백만 있는 줄.
+  v_b_rep := public.start_bot_battle_self('기준 없이 연습', null);
+  v_b_fail := public.start_bot_battle_self('기준 빈 배열', '[]'::jsonb);
+  update public.battles set started_at = started_at - interval '1 day'
+  where id in (v_b_rep, v_b_fail);
+
+  v_b_none := public.start_bot_battle_self('기준 공백만', '["  ", ""]'::jsonb);
+  update public.battles set started_at = started_at - interval '1 day' where id = v_b_none;
+
+  v_actual := v_actual || jsonb_build_object(
+    'start_self_default_null', (select (min_criteria = public.bot_self_criteria_default())::text
+                                from public.battles where id = v_b_rep),
+    'start_self_default_empty', (select (min_criteria = public.bot_self_criteria_default())::text
+                                 from public.battles where id = v_b_fail),
+    'start_self_default_blank', (select (min_criteria = public.bot_self_criteria_default())::text
+                                 from public.battles where id = v_b_none),
+    'start_self_default_rows', (select jsonb_array_length(min_criteria)::text
+                                from public.battles where id = v_b_none),
+    -- 앱이 그 문장을 들고 있지 않다는 것의 짝: 시작 화면이 받은 값과 실제 들어간 값이 같다.
+    'start_self_default_same', (select (min_criteria ->> 0 = v_default_line)::text
+                                from public.battles where id = v_b_none)
   );
 
   -- -------------------------------------------------------------------------
-  -- 2. 하루 3회: 네 번째 호출 거부
+  -- 3. 제목·기준 거부. ** 거부는 행을 남기지 않는다. **
   -- -------------------------------------------------------------------------
   begin
-    perform public.start_bot_battle(v_topic);
+    perform public.start_bot_battle_self('', null);
   exception when others then
     get stacked diagnostics v_hint = pg_exception_hint;
-    v_limit_4th := coalesce(v_hint, '(힌트 없음)');
+    v_err_title_empty := coalesce(v_hint, '(힌트 없음)');
   end;
 
-  v_topics := public.list_bot_battle_topics();
+  begin
+    perform public.start_bot_battle_self('   ', null);
+  exception when others then
+    get stacked diagnostics v_hint = pg_exception_hint;
+    v_err_title_blank := coalesce(v_hint, '(힌트 없음)');
+  end;
 
+  begin
+    perform public.start_bot_battle_self(repeat('가', 61), null);
+  exception when others then
+    get stacked diagnostics v_hint = pg_exception_hint;
+    v_err_title_long := coalesce(v_hint, '(힌트 없음)');
+  end;
+
+  begin
+    perform public.start_bot_battle_self('여섯 줄', '["1","2","3","4","5","6"]'::jsonb);
+  exception when others then
+    get stacked diagnostics v_hint = pg_exception_hint;
+    v_err_crit_rows := coalesce(v_hint, '(힌트 없음)');
+  end;
+
+  begin
+    perform public.start_bot_battle_self('백한자', jsonb_build_array(repeat('가', 101)));
+  exception when others then
+    get stacked diagnostics v_hint = pg_exception_hint;
+    v_err_crit_long := coalesce(v_hint, '(힌트 없음)');
+  end;
+
+  -- ** "거부가 행을 남기지 않았다"를 여기서 세지 않는다. ** 위 호출들은 전부 begin … exception
+  -- 블록(서브트랜잭션) 안에 있어, 구현이 거부 전에 행을 남겼더라도 블록을 빠져나올 때 되돌아간다 —
+  -- 즉 무엇을 세도 0이 나오는 공허한 단언이다(이 파일 머리 "함정 2"가 그 성질을 적어 두었다).
+  -- 한 트랜잭션 안에서는 독립 증거를 만들 수 없으므로 키를 두지 않고, 거부 자체는 아래 힌트 키가
+  -- 본다(2026-11-27 reviewer 경고 4).
   v_actual := v_actual || jsonb_build_object(
-    'limit_4th', v_limit_4th,
-    'limit_used', public.bot_daily_battles_used(v_a)::text,
-    'limit_left_after', (v_topics ->> 'daily_left')
+    'start_self_invalid_empty', v_err_title_empty,
+    'start_self_invalid_blank', v_err_title_blank,
+    'start_self_invalid_long', v_err_title_long,
+    'start_self_invalid_rows', v_err_crit_rows,
+    'start_self_invalid_item', v_err_crit_long
   );
 
   -- -------------------------------------------------------------------------
-  -- 3. 교체(t_bot 전) -> 제출 시각 갱신 -> t_bot 뒤 잠김 -> 포기 거부(W1) -> 승리로 종결
+  -- 4. AI 판정으로 시작 (증서 -> bot_judge='ai'). ** 판정 흐름은 덩어리 3이다. **
   -- -------------------------------------------------------------------------
+  -- 증서는 battle-criteria가 만드는 행이다. 여기서는 그 함수를 부르지 않고(Gemini를 쓰지 않는다)
+  -- 같은 모양의 행을 직접 넣어 start_bot_battle_ai의 계약만 본다.
+  insert into public.criteria_checks (user_id, action, title, type, min_criteria, provable)
+  values (v_a, 'generate', '책상 정리하기', 'speed',
+          '["책상 위 물건이 치워져 상판이 드러나 있다"]'::jsonb, true)
+  returning id into v_check_ai;
+
+  v_b_ai := public.start_bot_battle_ai(v_check_ai);
+
+  begin
+    perform public.start_bot_battle_ai(v_check_ai);
+  exception when others then
+    get stacked diagnostics v_hint = pg_exception_hint;
+    v_err_reuse := coalesce(v_hint, '(힌트 없음)');
+  end;
+
+  -- ** 품질전 증서는 받지 않는다 ** (`type <> 'speed'` — create_battle에 없는 이 함수만의 조건이고,
+  -- 뚫리면 다른 제약이 잡아 주지 않는다: start_bot_battle_row가 type에 'speed'를 박고
+  -- superiority_criteria를 null로 넣으므로 battles의 두 제약이 모두 통과해, 품질전용 최소 기준이
+  -- 속도전 연습에 들어가고 우열 기준은 조용히 버려진다 — reviewer 경고 2).
+  insert into public.criteria_checks (
+    user_id, action, title, type, min_criteria, superiority_criteria, provable
+  )
+  values (v_a, 'generate', '품질 증서', 'quality',
+          '["보인다"]'::jsonb, '["더 깔끔하다"]'::jsonb, true)
+  returning id into v_check_q;
+
+  begin
+    perform public.start_bot_battle_ai(v_check_q);
+  exception when others then
+    get stacked diagnostics v_hint = pg_exception_hint;
+    v_err_quality := coalesce(v_hint, '(힌트 없음)');
+  end;
+
+  v_actual := v_actual || jsonb_build_object(
+    'start_ai_shape', (select concat_ws('/', b.type, b.status, b.bot_judge, b.is_bot::text,
+                                        b.duration_minutes::text)
+                       from public.battles b where b.id = v_b_ai),
+    'start_ai_copied', (select concat_ws('/', b.title, (b.min_criteria = c.min_criteria)::text)
+                        from public.battles b, public.criteria_checks c
+                        where b.id = v_b_ai and c.id = v_check_ai),
+    'start_ai_consumed', (select (consumed_at is not null)::text
+                          from public.criteria_checks where id = v_check_ai),
+    'start_ai_reuse', v_err_reuse,
+    'start_ai_quality', v_err_quality,
+    -- 판정 창이 열리기 전에는 잡이 없다(ⓐ의 판정은 그 창에서 한 번 돈다).
+    'start_ai_jobs', (select count(*)::text from public.ai_judgment_jobs where battle_id = v_b_ai)
+  );
+
+  -- 아래 13·17번이 이 판을 쓴다. 그날의 계수만 비워 둔다(함정 4).
+  update public.battles set started_at = started_at - interval '1 day' where id = v_b_ai;
+
+  -- -------------------------------------------------------------------------
+  -- 5. 하루 2회를 두 길이 합쳐서 쓴다 (v_f 전용 — 이 절만 started_at을 밀지 않는다)
+  -- -------------------------------------------------------------------------
+  perform set_config('request.jwt.claims', json_build_object('sub', v_f, 'role', 'authenticated')::text, true);
+
+  insert into public.criteria_checks (user_id, action, title, type, min_criteria, provable)
+  values (v_f, 'generate', '한도 시험', 'speed', '["보인다"]'::jsonb, true)
+  returning id into v_check_limit;
+
+  v_f_1 := public.start_bot_battle_self('한도 1', null);
+  v_f_2 := public.start_bot_battle_self('한도 2', null);
+
+  -- 세 번째는 ** 두 함수 모두 ** 거부한다(각각 2회가 아니다).
+  begin
+    perform public.start_bot_battle_self('한도 3', null);
+  exception when others then
+    get stacked diagnostics v_hint = pg_exception_hint;
+    v_err_limit_self := coalesce(v_hint, '(힌트 없음)');
+  end;
+
+  begin
+    perform public.start_bot_battle_ai(v_check_limit);
+  exception when others then
+    get stacked diagnostics v_hint = pg_exception_hint;
+    v_err_limit_ai := coalesce(v_hint, '(힌트 없음)');
+  end;
+
+  v_actual := v_actual || jsonb_build_object(
+    'limit_value', public.bot_daily_battle_limit()::text,
+    'limit_used_2', public.bot_daily_battles_used(v_f)::text,
+    'limit_third_self', v_err_limit_self,
+    'limit_third_ai', v_err_limit_ai,
+    -- 한도에 걸린 ⓐ 시도는 증서를 소비하지 않는다(자정 뒤에 쓸 수 있다 — 증서는 24시간 유효).
+    -- 위 블록이 롤백되므로 이 값은 약한 증거다(강한 증거는 공통 몸통의 검사 순서다).
+    'limit_check_alive', (select (consumed_at is null)::text
+                          from public.criteria_checks where id = v_check_limit)
+  );
+
+  -- 포기는 횟수를 돌려주지 않는다(마음에 안 들면 포기하고 다시가 무한이 된다).
+  perform public.forfeit_battle(v_f_1);
+  v_actual := v_actual || jsonb_build_object(
+    'limit_after_forfeit', public.bot_daily_battles_used(v_f)::text
+  );
+
+  -- voided는 돌려준다(T13 — 사용자 잘못이 아니다). 상태만 바꿔 계수를 본다.
+  update public.battles set status = 'voided' where id = v_f_2;
+  v_actual := v_actual || jsonb_build_object(
+    'limit_after_voided', public.bot_daily_battles_used(v_f)::text
+  );
+
+  -- KST 경계: 어제 시작한 판은 그날의 계수에서 빠진다.
+  update public.battles set started_at = started_at - interval '1 day' where id = v_f_1;
+  v_actual := v_actual || jsonb_build_object(
+    'limit_after_midnight', public.bot_daily_battles_used(v_f)::text
+  );
+
+  -- -------------------------------------------------------------------------
+  -- 6. ⓑ2 승리: 통과 + 봇보다 이른 제출  /  22. 공개 범위
+  -- -------------------------------------------------------------------------
+  perform set_config('request.jwt.claims', json_build_object('sub', v_a, 'role', 'authenticated')::text, true);
+
+  -- 판정은 제출의 인자다 — 제출과 판정이 한 트랜잭션이라 "판정되지 않은 제출"이 존재할 수 없다.
   v_accept := public.accept_submission(
-    v_a, v_b_lock, v_b_lock::text || '/' || v_a::text || '/p1.jpg', now());
-  v_sub_id := (v_accept ->> 'submission_id')::bigint;
-
-  -- "옛날에 냈다"로 만들어 둔다. 교체가 제출 시각을 갱신하는지 보려면 now()가 고정된 이
-  -- 트랜잭션에서는 이 방법밖에 없다(그러지 않으면 갱신 전후 값이 같아 아무것도 증명하지 못한다).
-  update public.battle_submissions
-  set submitted_at = now() - interval '7 minutes'
-  where id = v_sub_id;
-
-  v_accept := public.accept_submission(
-    v_a, v_b_lock, v_b_lock::text || '/' || v_a::text || '/p2.jpg', now());
-  v_sub_id2 := (v_accept ->> 'submission_id')::bigint;
+    v_a, v_b_win, v_b_win::text || '/' || v_a::text || '/p.jpg', now(), true);
 
   v_actual := v_actual || jsonb_build_object(
-    'replace_same_row', (v_sub_id = v_sub_id2)::text,
-    'replace_rows', (select count(*)::text from public.battle_submissions
-                     where battle_id = v_b_lock and user_id = v_a),
-    'replace_path', (select right(object_path, 6) from public.battle_submissions where id = v_sub_id),
-    'replace_submitted_refreshed', (select (submitted_at = now())::text
-                                    from public.battle_submissions where id = v_sub_id),
-    'replace_status', (select status from public.battles where id = v_b_lock),
-    'replace_judging_opened', (v_accept ->> 'judging_opened'),
-    'replace_battle_status', (v_accept ->> 'battle_status')
+    -- 봇이 아직 공개되지 않았으므로 창은 열리지 않는다(교체가 살아 있다).
+    'self_win_accept_opened', (v_accept ->> 'judging_opened'),
+    'self_win_accept_status', (v_accept ->> 'battle_status'),
+    'self_win_row', (select concat_ws('/', meets_criteria::text, verdict_source,
+                                      (reason is null)::text)
+                     from public.battle_submissions
+                     where battle_id = v_b_win and user_id = v_a)
   );
 
-  -- t_bot 경과를 흉내 낸다(봇의 제출 시각을 과거로 당긴다).
-  update public.battle_submissions
-  set submitted_at = now() - interval '10 seconds'
-  where battle_id = v_b_lock and user_id = v_bot;
-
-  begin
-    perform public.accept_submission(
-      v_a, v_b_lock, v_b_lock::text || '/' || v_a::text || '/p3.jpg', now());
-  exception when others then
-    get stacked diagnostics v_hint = pg_exception_hint;
-    v_lock_err := coalesce(v_hint, '(힌트 없음)');
-  end;
-
-  v_actual := v_actual || jsonb_build_object(
-    'replace_locked', v_lock_err,
-    'replace_path_kept', (select right(object_path, 6) from public.battle_submissions where id = v_sub_id)
-  );
-
-  -- -------------------------------------------------------------------------
-  -- 3-W1. 어긋남 구간의 포기는 거부된다 (리뷰 지적 W1 회귀)
-  -- -------------------------------------------------------------------------
-  -- 지금 v_b_lock은 **어긋남 구간**에 있다: 봇의 목표 시각은 지났고(위에서 10초 전으로 밀었다)
-  -- status는 아직 'active'라 포기 버튼이 살아 있다. 그 구간에 들어올 수 있는 봇전은 **사용자가
-  -- t_bot 전에 제출한 판뿐이므로**(t_bot 뒤 첫 제출은 그 트랜잭션에서 바로 종결된다) 그 구간의
-  -- 결과는 **언제나 승리**다. 포기가 먼저 커밋되면 +1이 -1로 뒤집힌다.
-  --
-  -- 그 상황을 만들려면 내 제출이 봇보다 **앞서야** 한다(여기까지는 둘 다 과거로 밀기 전이라
-  -- 내 제출이 now()였다 - 봇의 now()-10초보다 늦다). 교체 단정이 모두 끝났으므로 지금 민다.
-  update public.battle_submissions
-  set submitted_at = now() - interval '5 minutes'
-  where id = v_sub_id;
-
-  -- 포기를 시도한다. forfeit_battle이 먼저 정산하고 상태를 다시 읽어 거부해야 한다.
-  -- ** 이 블록이 서브트랜잭션이라, 거부와 함께 그 안의 정산도 되돌아간다 ** (파일 머리말).
-  -- 그래서 아래에서 settle_bot_battle을 한 번 더 불러 같은 상태를 다시 만든 뒤 모양을 읽는다.
-  begin
-    perform public.forfeit_battle(v_b_lock);
-  exception when others then
-    get stacked diagnostics v_hint = pg_exception_hint;
-    v_forfeit_err := coalesce(v_hint, '(힌트 없음)');
-  end;
-
-  perform public.settle_bot_battle(v_b_lock);
-
-  -- 종결된 뒤에도 그날의 횟수는 돌아오지 않는다(네 번째 시작은 여전히 거부된다).
-  begin
-    perform public.start_bot_battle(v_topic);
-  exception when others then
-    get stacked diagnostics v_hint = pg_exception_hint;
-    v_limit_after_settle := coalesce(v_hint, '(힌트 없음)');
-  end;
-
-  v_actual := v_actual || jsonb_build_object(
-    'forfeit_refused', v_forfeit_err,
-    -- ** 'finished/true/true'는 옛 값과 글자가 같지만 뜻이 완전히 다르다. **
-    -- 옛 뜻: 종결 / 승자는 봇 / 포기한 사람은 나.
-    -- 새 뜻: 종결 / ** 승자는 나 ** / ** 아무도 포기하지 않았다(forfeited_by is null) **.
-    -- concat_ws는 null을 건너뛰어 칸 수가 줄어들므로 두 비교 모두 ::text로 boolean을 낸다.
-    'forfeit_shape', (select concat_ws('/', b.status, (b.winner_id = v_a)::text,
-                                       (b.forfeited_by is null)::text)
-                      from public.battles b where b.id = v_b_lock),
-    'forfeit_outcome', (select concat_ws('/', outcome, score_delta_applied::text)
-                        from public.battle_participants
-                        where battle_id = v_b_lock and user_id = v_a),
-    'limit_after_settle', v_limit_after_settle,
-    'limit_used_after_settle', public.bot_daily_battles_used(v_a)::text
-  );
-
-  -- -------------------------------------------------------------------------
-  -- 4. KST 경계: 어제 시작한 판은 오늘 횟수에 들어가지 않는다
-  -- -------------------------------------------------------------------------
-  update public.battles
-  set started_at = started_at - interval '1 day'
-  where is_bot and creator_id = v_a;
-
-  v_b_loss := public.start_bot_battle(v_topic);
-  v_b_idle := public.start_bot_battle(v_topic);
-
-  select v_ratio_ok and bool_and(
-           extract(epoch from (s.submitted_at - b.started_at)) >= b.duration_minutes * 60 * 0.50
-       and extract(epoch from (s.submitted_at - b.started_at)) <= b.duration_minutes * 60 * 0.85
-       and s.submitted_at < b.deadline_at)
-  into v_ratio_ok
-  from public.battles b
-  join public.battle_submissions s on s.battle_id = b.id and s.user_id = v_bot
-  where b.id in (v_b_loss, v_b_idle);
-
-  v_actual := v_actual || jsonb_build_object(
-    'limit_kst_used', public.bot_daily_battles_used(v_a)::text,
-    'limit_kst_left', (public.list_bot_battle_topics() ->> 'daily_left')
-  );
-
-  -- -------------------------------------------------------------------------
-  -- 5. t_bot 전: 정산 RPC가 아무것도 하지 않고, 상대 제출 행이 보이지 않는다
-  -- -------------------------------------------------------------------------
-  v_accept := public.accept_submission(
-    v_a, v_b_idle, v_b_idle::text || '/' || v_a::text || '/p.jpg', now());
-
+  -- 공개 범위: t_bot 전에는 내 행만 보인다(봇 행은 서버가 내주지 않는다).
   begin
     execute 'set local role authenticated';
-    select count(*) into v_reveal_before from public.battle_submissions where battle_id = v_b_idle;
+    select count(*) into v_reveal_before from public.battle_submissions where battle_id = v_b_win;
+    select bot_judge into v_reveal_judge from public.battles where id = v_b_win;
     execute 'reset role';
   exception when others then
     execute 'reset role';
@@ -373,64 +484,34 @@ begin
   end;
   execute 'reset role';
 
-  v_settle_idle := public.settle_my_bot_battles();
-
-  v_actual := v_actual || jsonb_build_object(
-    'idle_accept_opened', (v_accept ->> 'judging_opened'),
-    'idle_accept_status', (v_accept ->> 'battle_status'),
-    'idle_settled', v_settle_idle::text,
-    'idle_status', (select status from public.battles where id = v_b_idle),
-    'reveal_before', v_reveal_before::text,
-    -- t_bot은 battles의 어떤 컬럼에도 없다. timestamptz 컬럼 수를 함께 고정해, 나중에 시각
-    -- 컬럼이 하나 더 생기면 이 검사가 조용히 불완전해지지 않게 한다.
-    'reveal_tbot_hidden', (select not exists (
-                             select 1 from public.battles b
-                             join public.battle_submissions s
-                               on s.battle_id = b.id and s.user_id = v_bot
-                             where b.id = v_b_idle
-                               and s.submitted_at in (b.created_at, b.started_at, b.deadline_at,
-                                                      b.finished_at, b.judging_opened_at,
-                                                      b.judge_deadline_at)))::text,
-    'reveal_ts_columns', (select count(*)::text from information_schema.columns
-                          where table_schema = 'public' and table_name = 'battles'
-                            and data_type like 'timestamp%')
-  );
-
-  -- -------------------------------------------------------------------------
-  -- 6. 승리: 봇보다 먼저 낸 제출 -> cron 경로로 종결
-  -- -------------------------------------------------------------------------
-  perform public.accept_submission(
-    v_a, v_b_win, v_b_win::text || '/' || v_a::text || '/p.jpg', now());
-
-  -- "사용자가 5분 전에 냈고 1분 전에 t_bot이 지났다"를 만든다. now()가 고정이라 두 시각을
-  -- 직접 과거로 밀지 않으면 둘이 같아져 동순위 처리(행 id가 작은 봇 승)로 떨어진다.
+  -- 시간이 흘렀다: 봇이 완료했고 내 제출은 그보다 일렀다.
   update public.battle_submissions set submitted_at = now() - interval '5 minutes'
   where battle_id = v_b_win and user_id = v_a;
   update public.battle_submissions set submitted_at = now() - interval '1 minute'
   where battle_id = v_b_win and user_id = v_bot;
 
-  v_settle_due := public.settle_due_bot_battles();
+  v_settle_one := public.settle_bot_battle(v_b_win);
 
   v_actual := v_actual || jsonb_build_object(
-    'win_settled_any', (v_settle_due >= 1)::text,
-    'win_shape', (select concat_ws('/', b.status, (b.winner_id = v_a)::text,
-                                   (b.finished_at is not null)::text)
-                  from public.battles b where b.id = v_b_win),
-    'win_user_outcome', (select concat_ws('/', outcome, score_delta_applied::text)
-                         from public.battle_participants
-                         where battle_id = v_b_win and user_id = v_a),
-    'win_bot_outcome', (select concat_ws('/', outcome, coalesce(score_delta_applied::text, 'null'),
-                                         has_submitted::text, has_judged::text)
-                        from public.battle_participants
-                        where battle_id = v_b_win and user_id = v_bot),
-    'win_bot_stats_rows', (select count(*)::text from public.player_stats where user_id = v_bot),
-    'judgment_rows', (select count(*)::text from public.battle_judgments where battle_id = v_b_win),
-    'judgment_auto', (select concat_ws('/', bool_and(auto)::text, bool_and(min_verdict = 'approve')::text,
-                                       bool_and(superior_id is null)::text)
-                      from public.battle_judgments where battle_id = v_b_win),
-    'judgment_verdict_source', (select concat_ws('/', bool_and(verdict_source = 'auto')::text,
-                                                 bool_and(meets_criteria)::text)
-                                from public.battle_submissions where battle_id = v_b_win)
+    'self_win_settle', v_settle_one,
+    'self_win_shape', (select concat_ws('/', status, (winner_id = v_a)::text)
+                       from public.battles where id = v_b_win),
+    'self_win_outcome', (select concat_ws('/', outcome, score_delta_applied::text)
+                         from public.battle_participants where battle_id = v_b_win and user_id = v_a),
+    -- 봇의 판정 행은 'deferred'(판정하지 않는다)이고, 내 판정 행은 봇의 제출을 자동 승인한 것이다.
+    'self_win_judgments', (select concat_ws('/',
+                                  max(min_verdict) filter (where judge_id = v_bot),
+                                  max(min_verdict) filter (where judge_id = v_a),
+                                  bool_and(auto)::text)
+                           from public.battle_judgments where battle_id = v_b_win),
+    'self_win_bot_row', (select concat_ws('/', meets_criteria::text, verdict_source)
+                         from public.battle_submissions
+                         where battle_id = v_b_win and user_id = v_bot),
+    -- ** 점수는 사람 대결과 섞이고 승/패/무 카운터는 섞이지 않는다. **
+    'self_win_stats', (select concat_ws('/', score, wins, losses, draws)
+                       from public.player_stats where user_id = v_a),
+    'self_win_bot_stats', (select count(*)::text from public.player_stats where user_id = v_bot),
+    'self_win_jobs', (select count(*)::text from public.ai_judgment_jobs where battle_id = v_b_win)
   );
 
   begin
@@ -443,268 +524,464 @@ begin
   end;
   execute 'reset role';
 
-  v_actual := v_actual || jsonb_build_object('reveal_after', v_reveal_after::text);
+  v_actual := v_actual || jsonb_build_object(
+    'reveal_before', v_reveal_before::text,
+    'reveal_after', v_reveal_after::text,
+    -- bot_judge는 숨길 값이 아니다(사용자가 고른 값이고 화면이 그것으로 문구를 고른다).
+    'reveal_judge_visible', v_reveal_judge,
+    -- ** t_bot이 들어갈 칸이 battles에 없다 ** (봇의 제출 행에 있다). C단계 뒤에는 bot_judge뿐이다.
+    'reveal_battle_bot_cols', (select string_agg(column_name, ',' order by column_name)
+                               from information_schema.columns
+                               where table_schema = 'public' and table_name = 'battles'
+                                 and column_name like 'bot%')
+  );
 
   -- -------------------------------------------------------------------------
-  -- 7. 완료한 패배: t_bot 뒤 첫 제출은 **그 트랜잭션에서** 끝난다
+  -- 7. ⓑ3 완료한 패배: t_bot 뒤 첫 제출은 **그 트랜잭션에서** 끝난다
   -- -------------------------------------------------------------------------
+  v_b_cl := public.start_bot_battle_self('완료한 패배', v_crit);
+  update public.battles set started_at = started_at - interval '1 day' where id = v_b_cl;
   update public.battle_submissions set submitted_at = now() - interval '1 minute'
   where battle_id = v_b_cl and user_id = v_bot;
 
   v_accept := public.accept_submission(
-    v_a, v_b_cl, v_b_cl::text || '/' || v_a::text || '/p.jpg', now());
+    v_a, v_b_cl, v_b_cl::text || '/' || v_a::text || '/p.jpg', now(), true);
 
   v_actual := v_actual || jsonb_build_object(
-    'cl_accept_opened', (v_accept ->> 'judging_opened'),
-    -- ** 'judging'이 아니라 'finished'여야 한다 ** (accept_submission이 실제 상태를 다시 읽는다)
-    'cl_accept_status', (v_accept ->> 'battle_status'),
-    'cl_shape', (select concat_ws('/', b.status, (b.winner_id = v_bot)::text)
-                 from public.battles b where b.id = v_b_cl),
-    'cl_outcome', (select concat_ws('/', outcome, score_delta_applied::text)
-                   from public.battle_participants where battle_id = v_b_cl and user_id = v_a)
+    'self_cl_accept_opened', (v_accept ->> 'judging_opened'),
+    -- ** 'judging'이 아니라 'finished'여야 한다 ** (내가 판정하는 길은 그 자리에서 끝난다).
+    'self_cl_accept_status', (v_accept ->> 'battle_status'),
+    'self_cl_shape', (select concat_ws('/', status, (winner_id = v_bot)::text)
+                      from public.battles where id = v_b_cl),
+    'self_cl_outcome', (select concat_ws('/', outcome, score_delta_applied::text)
+                        from public.battle_participants where battle_id = v_b_cl and user_id = v_a)
   );
 
   -- -------------------------------------------------------------------------
-  -- 8. 완료 못 한 패배: 미제출 + 마감 -> 기존 마감 정산이 집는다
+  -- 8. ⓑ4 기준 미달 패배. ** 이 절의 잡 0행이 "ⓑ에 AI가 끼어들지 않는다"의 핵심 회귀다. **
   -- -------------------------------------------------------------------------
-  update public.battles set deadline_at = now() - interval '1 minute' where id = v_b_loss;
+  perform public.accept_submission(
+    v_a, v_b_fail, v_b_fail::text || '/' || v_a::text || '/p.jpg', now(), false);
+
   update public.battle_submissions set submitted_at = now() - interval '5 minutes'
-  where battle_id = v_b_loss and user_id = v_bot;
+  where battle_id = v_b_fail and user_id = v_a;
+  update public.battle_submissions set submitted_at = now() - interval '1 minute'
+  where battle_id = v_b_fail and user_id = v_bot;
+
+  v_settle_one := public.settle_bot_battle(v_b_fail);
+
+  v_actual := v_actual || jsonb_build_object(
+    'self_fail_settle', v_settle_one,
+    -- 제출 시각이 봇보다 일러도 ** 유효한 완료가 없으므로 ** 봇이 이긴다.
+    'self_fail_shape', (select concat_ws('/', status, (winner_id = v_bot)::text)
+                        from public.battles where id = v_b_fail),
+    'self_fail_outcome', (select concat_ws('/', outcome, score_delta_applied::text)
+                          from public.battle_participants
+                          where battle_id = v_b_fail and user_id = v_a),
+    'self_fail_row', (select concat_ws('/', meets_criteria::text, verdict_source)
+                      from public.battle_submissions
+                      where battle_id = v_b_fail and user_id = v_a),
+    'self_fail_jobs', (select count(*)::text from public.ai_judgment_jobs where battle_id = v_b_fail)
+  );
+
+  -- -------------------------------------------------------------------------
+  -- 9. ⓑ1 미제출 + 마감 -> 기존 마감 정산이 집는다
+  -- -------------------------------------------------------------------------
+  update public.battles set deadline_at = now() - interval '1 minute' where id = v_b_none;
+  update public.battle_submissions set submitted_at = now() - interval '5 minutes'
+  where battle_id = v_b_none and user_id = v_bot;
 
   v_settle_exp := public.settle_expired_battles();
 
   v_actual := v_actual || jsonb_build_object(
-    'loss_settled_any', (v_settle_exp >= 1)::text,
-    'loss_shape', (select concat_ws('/', b.status, (b.winner_id = v_bot)::text)
-                   from public.battles b where b.id = v_b_loss),
-    'loss_outcome', (select concat_ws('/', outcome, score_delta_applied::text)
-                     from public.battle_participants where battle_id = v_b_loss and user_id = v_a),
+    'self_none_settled_any', (v_settle_exp >= 1)::text,
+    'self_none_shape', (select concat_ws('/', status, (winner_id = v_bot)::text)
+                        from public.battles where id = v_b_none),
+    'self_none_outcome', (select concat_ws('/', outcome, score_delta_applied::text)
+                          from public.battle_participants
+                          where battle_id = v_b_none and user_id = v_a),
     -- 사용자가 내지 않았으므로 봇이 판정할 것이 없다 -> 판정 행은 사용자 쪽 1개뿐이다.
-    -- concat_ws는 boolean을 't'/'f'로 쓰므로(출력 함수) 비교 결과마다 ::text를 붙여 둔다.
-    'loss_judgments', (select concat_ws('/', count(*)::text,
-                                        (max(judge_id::text) = v_a::text)::text)
-                       from public.battle_judgments where battle_id = v_b_loss)
+    'self_none_judgments', (select concat_ws('/', count(*)::text,
+                                             (max(judge_id::text) = v_a::text)::text)
+                            from public.battle_judgments where battle_id = v_b_none)
   );
 
   -- -------------------------------------------------------------------------
-  -- 9. 동의 없이도 봇전은 된다 / 사람 대결은 여전히 막힌다
+  -- 10. 판정 없는 제출은 만들어지지 않는다 (= 자동 통과 복귀 방지)
+  -- -------------------------------------------------------------------------
+  v_b_req := public.start_bot_battle_self('판정 없는 제출', null);
+  update public.battles set started_at = started_at - interval '1 day' where id = v_b_req;
+
+  begin
+    -- 다섯 번째 인자를 **빼고** 부른다(옛 Edge와 같은 모양).
+    perform public.accept_submission(
+      v_a, v_b_req, v_b_req::text || '/' || v_a::text || '/p.jpg', now());
+  exception when others then
+    get stacked diagnostics v_hint = pg_exception_hint;
+    v_err_required := coalesce(v_hint, '(힌트 없음)');
+  end;
+
+  -- 제출 행·has_submitted를 세지 않는다 — 위 호출이 서브트랜잭션 안이라 공허한 단언이 된다
+  -- (reviewer 경고 4). "판정되지 않은 제출이 만들어지지 않는다"의 증거는 **거부 자체**이고,
+  -- 그 거부가 유일한 제출 경로(accept_submission)에서 나므로 그 행이 생길 길이 없다.
+  v_actual := v_actual || jsonb_build_object('self_required_hint', v_err_required);
+
+  -- -------------------------------------------------------------------------
+  -- 11. 자기 판정은 사람 대결·AI 판정으로 번지지 않는다 (가장 위험한 전파)
+  -- -------------------------------------------------------------------------
+  insert into public.battles (
+    type, status, title, creator_id, opponent_id, duration_minutes,
+    min_criteria, superiority_criteria, started_at, deadline_at
+  )
+  values (
+    'speed', 'active', '자기 판정 금지', v_c, v_d, 1440,
+    '["상판이 보인다"]'::jsonb, null, now(), now() + interval '1 day'
+  )
+  returning id into v_b_fbd;
+  insert into public.battle_participants (battle_id, user_id) values (v_b_fbd, v_d);
+
+  begin
+    perform public.accept_submission(
+      v_c, v_b_fbd, v_b_fbd::text || '/' || v_c::text || '/p.jpg', now(), true);
+  exception when others then
+    get stacked diagnostics v_hint = pg_exception_hint;
+    v_err_fbd_human := coalesce(v_hint, '(힌트 없음)');
+  end;
+
+  begin
+    perform public.accept_submission(
+      v_a, v_b_ai, v_b_ai::text || '/' || v_a::text || '/p.jpg', now(), true);
+  exception when others then
+    get stacked diagnostics v_hint = pg_exception_hint;
+    v_err_fbd_ai := coalesce(v_hint, '(힌트 없음)');
+  end;
+
+  -- 여기서도 "거부가 행을 남기지 않았다"를 세지 않는다 — 위 두 호출이 서브트랜잭션 안이라
+  -- 공허한 단언이 된다(reviewer 경고 4, 위 3절의 같은 주석).
+  v_actual := v_actual || jsonb_build_object(
+    'self_forbidden_human', v_err_fbd_human,
+    'self_forbidden_ai', v_err_fbd_ai
+  );
+
+  -- -------------------------------------------------------------------------
+  -- 12. T17 교체: 미달 -> 다시 찍어 통과. 바꾸면 제출 시각이 갱신되고 다시 판정한다.
+  -- -------------------------------------------------------------------------
+  perform set_config('request.jwt.claims', json_build_object('sub', v_a, 'role', 'authenticated')::text, true);
+
+  perform public.accept_submission(
+    v_a, v_b_rep, v_b_rep::text || '/' || v_a::text || '/p1.jpg', now(), false);
+
+  -- "아까 냈다"를 흉내 내려고 과거로 민다. 교체가 그 값을 now()로 되돌리는지 본다.
+  update public.battle_submissions set submitted_at = now() - interval '3 minutes'
+  where battle_id = v_b_rep and user_id = v_a;
+  select submitted_at into v_rep_at
+  from public.battle_submissions where battle_id = v_b_rep and user_id = v_a;
+
+  perform public.accept_submission(
+    v_a, v_b_rep, v_b_rep::text || '/' || v_a::text || '/p2.jpg', now(), true);
+
+  v_actual := v_actual || jsonb_build_object(
+    'replace_row', (select concat_ws('/', meets_criteria::text, verdict_source,
+                                     (object_path like '%p2.jpg')::text,
+                                     (submitted_at > v_rep_at)::text)
+                    from public.battle_submissions
+                    where battle_id = v_b_rep and user_id = v_a),
+    'replace_rows', (select count(*)::text from public.battle_submissions
+                     where battle_id = v_b_rep and user_id = v_a)
+  );
+
+  -- t_bot이 지나면 교체는 닫힌다(상태가 아직 active여도).
+  update public.battle_submissions set submitted_at = now() - interval '1 minute'
+  where battle_id = v_b_rep and user_id = v_bot;
+
+  begin
+    perform public.accept_submission(
+      v_a, v_b_rep, v_b_rep::text || '/' || v_a::text || '/p3.jpg', now(), true);
+  exception when others then
+    get stacked diagnostics v_hint = pg_exception_hint;
+    v_err_locked := coalesce(v_hint, '(힌트 없음)');
+  end;
+
+  v_actual := v_actual || jsonb_build_object('replace_locked', v_err_locked);
+
+  -- -------------------------------------------------------------------------
+  -- 13. ⓐ는 판정 창에 머물고 재판정 잡이 딱 1건 생긴다
+  -- -------------------------------------------------------------------------
+  -- ** resolve_battle의 새 조건식 자체의 회귀다 ** (`deferred` + `bot_judge='ai'`). 그 조건이
+  -- 틀려서 잡이 생기지 않으면 ⓐ는 judging에 영구히 갇힌다 — 그 상태를 꺼내 줄 장치가
+  -- resolve_battle 하나이고 close_expired_judging_windows도 그 함수만 부른다.
+  -- 임대 토큰이 필요 없으므로(AI 결과를 적지 않는다) 이번 범위에서 돌 수 있다.
+  --
+  -- ** 자기 판정을 보내지 않는다 ** (ⓐ다). 11번이 같은 판에 자기 판정을 넣어 거부되는 것을 봤고,
+  -- 그 호출은 서브트랜잭션으로 되돌아갔으므로 이 판에는 아직 내 제출 행이 없다.
+  perform public.accept_submission(
+    v_a, v_b_ai, v_b_ai::text || '/' || v_a::text || '/p.jpg', now());
+
+  update public.battle_submissions set submitted_at = now() - interval '1 minute'
+  where battle_id = v_b_ai and user_id = v_bot;
+
+  v_settle_one := public.settle_bot_battle(v_b_ai);
+  -- 멱등: 다시 불러도 잡이 1건이어야 한다(ensure_ai_judgment_job의 on conflict do nothing).
+  perform public.resolve_battle(v_b_ai);
+
+  v_actual := v_actual || jsonb_build_object(
+    -- ** ⓑ와 달리 'finished'가 아니다 ** — AI 판정을 기다리며 머문다.
+    'ai_pending_status', v_settle_one,
+    'ai_pending_bot_verdict', (select min_verdict from public.battle_judgments
+                               where battle_id = v_b_ai and judge_id = v_bot),
+    -- 결론은 아직 없다(AI가 적는다). 자동 통과가 끼어들지 않았다는 뜻이기도 하다.
+    'ai_pending_my_row', (select coalesce(meets_criteria::text, 'null')
+                          from public.battle_submissions
+                          where battle_id = v_b_ai and user_id = v_a),
+    'ai_pending_jobs', (select concat_ws('/', count(*)::text, max(kind),
+                                         (max(target_id::text) = v_a::text)::text)
+                        from public.ai_judgment_jobs where battle_id = v_b_ai)
+  );
+
+  -- -------------------------------------------------------------------------
+  -- 17. ⓐ 미제출 + 마감 -> 패배 -1, ** 판정 호출 0회 **
+  -- -------------------------------------------------------------------------
+  insert into public.criteria_checks (user_id, action, title, type, min_criteria, provable)
+  values (v_a, 'generate', '안 낸 판', 'speed', '["보인다"]'::jsonb, true)
+  returning id into v_check_none;
+
+  v_b_ai_none := public.start_bot_battle_ai(v_check_none);
+  update public.battles
+  set started_at = started_at - interval '1 day', deadline_at = now() - interval '1 minute'
+  where id = v_b_ai_none;
+  update public.battle_submissions set submitted_at = now() - interval '5 minutes'
+  where battle_id = v_b_ai_none and user_id = v_bot;
+
+  v_settle_exp := public.settle_expired_battles();
+
+  v_actual := v_actual || jsonb_build_object(
+    'ai_none_settled_any', (v_settle_exp >= 1)::text,
+    'ai_none_shape', (select concat_ws('/', status, (winner_id = v_bot)::text)
+                      from public.battles where id = v_b_ai_none),
+    'ai_none_outcome', (select concat_ws('/', outcome, score_delta_applied::text)
+                        from public.battle_participants
+                        where battle_id = v_b_ai_none and user_id = v_a),
+    -- ** 내지 않은 판에는 AI를 부르지 않는다 ** (잡 생성 조건이 "내 제출 행이 있다"를 함께 요구한다).
+    'ai_none_jobs', (select count(*)::text from public.ai_judgment_jobs
+                     where battle_id = v_b_ai_none)
+  );
+
+  -- -------------------------------------------------------------------------
+  -- 18. 포기: 봇이 승자, forfeit -1, 잡 0행, 봇에게 알림 0행
+  -- -------------------------------------------------------------------------
+  v_b_fft := public.start_bot_battle_self('포기할 판', null);
+  update public.battles set started_at = started_at - interval '1 day' where id = v_b_fft;
+
+  perform public.forfeit_battle(v_b_fft);
+
+  v_actual := v_actual || jsonb_build_object(
+    'forfeit_shape', (select concat_ws('/', status, (winner_id = v_bot)::text,
+                                       (forfeited_by = v_a)::text)
+                      from public.battles where id = v_b_fft),
+    'forfeit_outcome', (select concat_ws('/', outcome, score_delta_applied::text)
+                        from public.battle_participants where battle_id = v_b_fft and user_id = v_a),
+    'forfeit_jobs', (select count(*)::text from public.ai_judgment_jobs where battle_id = v_b_fft),
+    'forfeit_notify', (select count(*)::text from public.notification_outbox
+                       where battle_id = v_b_fft and recipient_id = v_bot)
+  );
+
+  -- -------------------------------------------------------------------------
+  -- 19. 새 벽: 연습 대결에 submit_judgment가 들어올 자리가 없다
+  -- -------------------------------------------------------------------------
+  v_b_wall := public.start_bot_battle_self('벽 시험', null);
+  update public.battles set started_at = started_at - interval '1 day' where id = v_b_wall;
+  perform public.accept_submission(
+    v_a, v_b_wall, v_b_wall::text || '/' || v_a::text || '/p.jpg', now(), true);
+
+  -- (a) 판정 창이 열려 있는 상태(AI 판정이 머무는 자리와 같은 모양).
+  update public.battles
+  set status = 'judging', judging_opened_at = now(), judge_deadline_at = now() + interval '24 hours'
+  where id = v_b_wall;
+
+  begin
+    perform public.submit_judgment(v_b_wall, 'reject', null);
+  exception when others then
+    get stacked diagnostics v_hint = pg_exception_hint;
+    v_err_wall_judging := coalesce(v_hint, '(힌트 없음)');
+  end;
+
+  -- (b) 종결된 연습 대결에도 들어올 수 없다. ** 벽이 상태가 아니라 is_bot이라는 것이 핵심이다 **
+  --     (앞 판에서는 JUDGING_NOT_OPEN·ALREADY_JUDGED 두 겹뿐이었다 — reviewer W3).
+  update public.battles set status = 'finished', winner_id = v_bot, finished_at = now()
+  where id = v_b_wall;
+
+  begin
+    perform public.submit_judgment(v_b_wall, 'approve', null);
+  exception when others then
+    get stacked diagnostics v_hint = pg_exception_hint;
+    v_err_wall_finished := coalesce(v_hint, '(힌트 없음)');
+  end;
+
+  v_actual := v_actual || jsonb_build_object(
+    'wall_judging', v_err_wall_judging,
+    'wall_finished', v_err_wall_finished,
+    -- 벽이 막았으므로 사람이 넣은 판정 행이 없다(서버가 넣은 자동 판정만 있다).
+    'wall_manual_rows', (select count(*)::text from public.battle_judgments
+                         where battle_id = v_b_wall and not auto)
+  );
+
+  -- -------------------------------------------------------------------------
+  -- 20. 판정 기한 경과 자동 승인이 내 결론을 덮지 않는다 (위 머리 주석의 의도된 차이)
+  -- -------------------------------------------------------------------------
+  v_b_safe := public.start_bot_battle_self('안전망', null);
+  update public.battles set started_at = started_at - interval '1 day' where id = v_b_safe;
+  perform public.accept_submission(
+    v_a, v_b_safe, v_b_safe::text || '/' || v_a::text || '/p.jpg', now(), false);
+
+  -- open_judging_window가 쓰는 상태를 손으로 만든다(판정 두 행 + 봇 결론 + 기한 경과).
+  -- 그 함수를 직접 부르면 같은 트랜잭션에서 종결되어 "창이 남은" 상태를 만들 수 없다.
+  update public.battles
+  set status = 'judging', judging_opened_at = now() - interval '25 hours',
+      judge_deadline_at = now() - interval '1 hour'
+  where id = v_b_safe;
+
+  insert into public.battle_judgments (battle_id, judge_id, min_verdict, superior_id, auto)
+  values (v_b_safe, v_a, 'approve', null, true),
+         (v_b_safe, v_bot, 'deferred', null, true);
+
+  update public.battle_participants set has_judged = true, has_submitted = true
+  where battle_id = v_b_safe and user_id = v_bot;
+
+  update public.battle_submissions
+  set meets_criteria = true, verdict_source = 'auto', submitted_at = now() - interval '1 minute'
+  where battle_id = v_b_safe and user_id = v_bot;
+
+  v_closed := public.close_expired_judging_windows();
+
+  v_actual := v_actual || jsonb_build_object(
+    'safety_closed_any', (v_closed >= 1)::text,
+    -- ** 내 결론은 그대로 false다 ** (자동 승인이 덮지 않았다 — 봇의 판정 행이 이미 있다).
+    'safety_row', (select concat_ws('/', meets_criteria::text, verdict_source)
+                   from public.battle_submissions where battle_id = v_b_safe and user_id = v_a),
+    'safety_shape', (select concat_ws('/', status, (winner_id = v_bot)::text)
+                     from public.battles where id = v_b_safe),
+    'safety_outcome', (select concat_ws('/', outcome, score_delta_applied::text)
+                       from public.battle_participants where battle_id = v_b_safe and user_id = v_a),
+    'safety_jobs', (select count(*)::text from public.ai_judgment_jobs where battle_id = v_b_safe)
+  );
+
+  -- -------------------------------------------------------------------------
+  -- 21. §1.5 방어선: 결론 없는 ⓑ 제출은 창이 열릴 때 false로 적힌다
+  -- -------------------------------------------------------------------------
+  -- 도달할 수 없는 상태다(accept_submission이 막는다). 그래도 두는 이유는 그 행이 어떤 사고로
+  -- 생겼을 때 ** 대결이 judging에 영구히 갇히기 ** 때문이다 — ⓑ에는 AI도 24시간 기한도 없다.
+  v_b_def := public.start_bot_battle_self('방어선', null);
+  update public.battles set started_at = started_at - interval '1 day' where id = v_b_def;
+  perform public.accept_submission(
+    v_a, v_b_def, v_b_def::text || '/' || v_a::text || '/p.jpg', now(), true);
+
+  update public.battle_submissions
+  set meets_criteria = null, verdict_source = null
+  where battle_id = v_b_def and user_id = v_a;
+  update public.battle_submissions set submitted_at = now() - interval '1 minute'
+  where battle_id = v_b_def and user_id = v_bot;
+
+  v_settle_one := public.settle_bot_battle(v_b_def);
+
+  v_actual := v_actual || jsonb_build_object(
+    'defense_settle', v_settle_one,
+    'defense_row', (select concat_ws('/', meets_criteria::text, verdict_source)
+                    from public.battle_submissions where battle_id = v_b_def and user_id = v_a),
+    'defense_outcome', (select concat_ws('/', outcome, score_delta_applied::text)
+                        from public.battle_participants where battle_id = v_b_def and user_id = v_a)
+  );
+
+  -- -------------------------------------------------------------------------
+  -- 23. 동의: ⓑ는 동의 없이 전 과정, ⓐ는 거부. 철회는 ⓐ만 멈춘다.
   -- -------------------------------------------------------------------------
   perform set_config('request.jwt.claims', json_build_object('sub', v_b, 'role', 'authenticated')::text, true);
 
-  v_b_nc := public.start_bot_battle(v_topic);
-
-  select v_ratio_ok and bool_and(
-           extract(epoch from (s.submitted_at - b.started_at)) >= b.duration_minutes * 60 * 0.50
-       and extract(epoch from (s.submitted_at - b.started_at)) <= b.duration_minutes * 60 * 0.85
-       and s.submitted_at < b.deadline_at)
-  into v_ratio_ok
-  from public.battles b
-  join public.battle_submissions s on s.battle_id = b.id and s.user_id = v_bot
-  where b.id = v_b_nc;
-
+  v_b_nc := public.start_bot_battle_self('동의 없이', v_crit);
   perform public.accept_submission(
-    v_b, v_b_nc, v_b_nc::text || '/' || v_b::text || '/p.jpg', now());
+    v_b, v_b_nc, v_b_nc::text || '/' || v_b::text || '/p.jpg', now(), true);
 
   update public.battle_submissions set submitted_at = now() - interval '5 minutes'
   where battle_id = v_b_nc and user_id = v_b;
   update public.battle_submissions set submitted_at = now() - interval '1 minute'
   where battle_id = v_b_nc and user_id = v_bot;
 
-  -- ** 정산 호출을 jsonb_build_object 밖으로 뺀다. ** 같은 statement 안에 두면 아래 읽기들이
-  -- statement 시작 시점 스냅샷을 보아 정산 **전** 상태(outcome null, 점수 0)를 읽는다.
-  -- 2026-11-24 원격 첫 실행에서 consent_outcome·consent_stats 두 키가 정확히 그렇게 어긋났다 —
-  -- 제품이 아니라 테스트 버그였고(consent_settle은 'finished'로 통과했다) 이 파일에서 이 한 자리만
-  -- 그 모양이었다(나머지는 전부 변수로 먼저 받는다).
-  v_consent_settle := public.settle_bot_battle(v_b_nc);
+  -- 함정 3: 정산 호출을 jsonb_build_object 밖으로 뺀다.
+  v_settle_one := public.settle_bot_battle(v_b_nc);
+
+  insert into public.criteria_checks (user_id, action, title, type, min_criteria, provable)
+  values (v_b, 'generate', '동의 없이 AI', 'speed', '["보인다"]'::jsonb, true)
+  returning id into v_check_consent;
+
+  begin
+    perform public.start_bot_battle_ai(v_check_consent);
+  exception when others then
+    get stacked diagnostics v_hint = pg_exception_hint;
+    v_err_consent_ai := coalesce(v_hint, '(힌트 없음)');
+  end;
+
   v_actual := v_actual || jsonb_build_object(
-    'consent_settle', v_consent_settle,
     'consent_rows', (select count(*)::text from public.ai_consents where user_id = v_b),
-    'consent_outcome', (select concat_ws('/', outcome, score_delta_applied::text)
-                        from public.battle_participants where battle_id = v_b_nc and user_id = v_b),
-    'consent_stats', (select concat_ws('/', score, wins, losses, draws)
-                      from public.player_stats where user_id = v_b)
+    'consent_self_settle', v_settle_one,
+    'consent_self_outcome', (select concat_ws('/', outcome, score_delta_applied::text)
+                             from public.battle_participants
+                             where battle_id = v_b_nc and user_id = v_b),
+    'consent_self_stats', (select concat_ws('/', score, wins, losses, draws)
+                           from public.player_stats where user_id = v_b),
+    'consent_ai_start', v_err_consent_ai
   );
 
-  begin
-    perform public.create_battle(gen_random_uuid(), 10);
-  exception when others then
-    get stacked diagnostics v_hint = pg_exception_hint;
-    v_create_err := coalesce(v_hint, '(힌트 없음)');
-  end;
+  -- 철회 범위: v_g가 ⓑ와 ⓐ를 하나씩 들고 있다.
+  perform set_config('request.jwt.claims', json_build_object('sub', v_g, 'role', 'authenticated')::text, true);
 
-  begin
-    perform public.join_battle(gen_random_uuid(), 1);
-  exception when others then
-    get stacked diagnostics v_hint = pg_exception_hint;
-    v_join_err := coalesce(v_hint, '(힌트 없음)');
-  end;
+  v_g_self := public.start_bot_battle_self('남는 연습', null);
 
-  v_actual := v_actual || jsonb_build_object(
-    'consent_create_battle', v_create_err,
-    'consent_join_battle', v_join_err
-  );
+  insert into public.criteria_checks (user_id, action, title, type, min_criteria, provable)
+  values (v_g, 'generate', '포기되는 연습', 'speed', '["보인다"]'::jsonb, true)
+  returning id into v_check_g;
+  v_g_ai := public.start_bot_battle_ai(v_check_g);
 
-  -- -------------------------------------------------------------------------
-  -- 10. 합격선: AI와 닿는 네 테이블에 행이 생기지 않았다
-  -- -------------------------------------------------------------------------
-  perform set_config('request.jwt.claims', json_build_object('sub', v_a, 'role', 'authenticated')::text, true);
-  v_limits := public.get_my_limits();
-
-  v_actual := v_actual || jsonb_build_object(
-    'gate_criteria_checks', (select count(*)::text from public.criteria_checks
-                             where user_id in (v_a, v_b, v_c, v_d, v_e)),
-    'gate_criteria_calls', (select count(*)::text from public.ai_criteria_calls
-                            where user_id in (v_a, v_b, v_c, v_d, v_e)),
-    'gate_cache_delta', ((select count(*) from public.criteria_cache) - v_base_cache)::text,
-    'gate_jobs_delta', ((select count(*) from public.ai_judgment_jobs) - v_base_jobs)::text,
-    'gate_jobs_mine', (select count(*)::text from public.ai_judgment_jobs
-                       where battle_id in (v_b_win, v_b_cl, v_b_lock, v_b_loss, v_b_idle, v_b_nc)),
-    'gate_criteria_left', (v_limits ->> 'criteria_calls_left'),
-    'gate_draw_voided', (select count(*)::text from public.battles
-                         where status in ('draw', 'voided')
-                           and id in (v_b_win, v_b_cl, v_b_lock, v_b_loss, v_b_idle, v_b_nc)),
-    'tbot_ratio_ok', v_ratio_ok::text
-  );
-
-  -- -------------------------------------------------------------------------
-  -- 11. 알림: finished 하나뿐. 봇 수신 0행.
-  -- -------------------------------------------------------------------------
-  v_actual := v_actual || jsonb_build_object(
-    'notify_kinds', (select coalesce(string_agg(distinct kind, ',' order by kind), '(없음)')
-                     from public.notification_outbox
-                     where battle_id in (v_b_win, v_b_cl, v_b_lock, v_b_loss, v_b_idle, v_b_nc)),
-    'notify_bot_rows', (select count(*)::text from public.notification_outbox
-                        where recipient_id = v_bot),
-    -- 네 판 전부 종결 알림이 온다: 교체 판(포기가 거부되고 승리로 끝났다)·승리·완료한 패배·
-    -- 완료 못 한 패배. ** 진짜 포기는 본인에게 보내지 않는데 그 검사는 섹션 12b로 옮겼다 **
-    -- (여기서는 아직 v_b_idle이 active여야 하므로 포기가 일어나지 않았다).
-    'notify_user_rows', (select count(*)::text from public.notification_outbox
-                         where recipient_id = v_a and kind = 'finished'),
-    -- 옛 'notify_forfeit_rows'(v_b_lock의 포기 알림 0행) 자리다. 이제 v_b_lock은 포기가 아니라
-    -- 내 승리로 끝나므로 내게 종결 알림 1행이 쌓인다 - 뜻이 바뀌었으니 이름도 바꿨다.
-    'notify_lock_rows', (select count(*)::text from public.notification_outbox
-                         where battle_id = v_b_lock),
-    'notify_is_bot_flag', (select bool_and((payload ->> 'is_bot')::boolean)::text
-                           from public.notification_outbox
-                           where battle_id in (v_b_win, v_b_cl, v_b_lock, v_b_loss)
-                             and kind = 'finished')
-  );
-
-  -- -------------------------------------------------------------------------
-  -- 12. 철회가 봇전을 건드리지 않는다
-  -- -------------------------------------------------------------------------
   v_impact := public.get_consent_withdrawal_impact();
   v_withdraw := public.withdraw_ai_consent();
 
   v_actual := v_actual || jsonb_build_object(
+    -- ** ⓑ를 세지 않는다. ** 개수만 보여 주면 진행 중인 ⓑ가 있는 사용자가 0개를 버그로 읽는다.
     'consent_impact_active', (v_impact ->> 'active_count'),
     'consent_impact_pending', (v_impact ->> 'pending_count'),
+    'consent_impact_titles', (select string_agg(t, ',' order by t)
+                              from jsonb_array_elements_text(v_impact -> 'active_titles') t),
     'consent_withdraw_forfeited', (v_withdraw ->> 'forfeited'),
-    'consent_withdraw_cancelled', (v_withdraw ->> 'cancelled'),
-    'consent_idle_kept', (select status from public.battles where id = v_b_idle)
+    -- ⓐ는 포기(패배)로 끝나고 ⓑ는 **그대로 진행 중**이다.
+    'consent_withdraw_ai', (select concat_ws('/', status, (winner_id = v_bot)::text,
+                                             (forfeited_by = v_g)::text)
+                            from public.battles where id = v_g_ai),
+    'consent_withdraw_self', (select status from public.battles where id = v_g_self),
+    'consent_withdraw_rows', (select count(*)::text from public.ai_consents where user_id = v_g)
   );
 
   -- -------------------------------------------------------------------------
-  -- 12b. 증거 규칙은 봇전에서도 그대로다 + 진짜 포기 (리뷰 지적 W3-3, W1의 나머지 절반)
-  -- -------------------------------------------------------------------------
-  -- accept_submission을 통째로 재정의했는데 사용자 쪽 증거 규칙이 그대로인지를 SQL에서 아무도
-  -- 보지 않았다. v_b_idle을 쓴다 - 아직 active이고(위 consent_idle_kept가 그것을 고정한다)
-  -- t_bot 전이라 거부 네 건이 상태를 바꾸지 않는다. 거부는 모두 블록 안에서 되돌아간다.
-  --
-  -- 앞의 두 건은 hint 없이 raise되므로(migration 원문) 힌트가 아니라 **메시지**로 받는다.
-  -- 뒤의 두 건은 hint가 있다. 이 네 가드는 사람 대결과 **같은 코드 경로**이고, 봇전 분기
-  -- (동의 건너뛰기·t_bot 기준 잠금)보다 **앞에** 있다는 것이 여기서 고정하는 사실이다.
-  begin
-    perform public.accept_submission(
-      v_a, v_b_idle, v_b_idle::text || '/' || v_a::text || '/p.jpg', null::timestamptz);
-  exception when others then
-    v_ev_captured_null := sqlerrm;
-  end;
-
-  begin
-    perform public.accept_submission(v_a, v_b_idle, '', now());
-  exception when others then
-    v_ev_path_empty := sqlerrm;
-  end;
-
-  -- v_b_idle의 started_at은 now()다(섹션 4에서 날짜를 민 **뒤** 시작했다). 1분 전에 찍은 사진은
-  -- 이 대결의 증거가 아니다. 10분 검사보다 이 검사가 먼저다.
-  begin
-    perform public.accept_submission(
-      v_a, v_b_idle, v_b_idle::text || '/' || v_a::text || '/p.jpg',
-      now() - interval '1 minute');
-  exception when others then
-    get stacked diagnostics v_hint = pg_exception_hint;
-    v_ev_before_start := coalesce(v_hint, '(힌트 없음)');
-  end;
-
-  -- 기기 시계가 앞선 경우(미래 촬영). 절댓값으로 보므로 11분 뒤도 거부다 - 그리고 미래 값은
-  -- 시작 전 검사를 통과하므로 이 가드에 정확히 도달한다.
-  begin
-    perform public.accept_submission(
-      v_a, v_b_idle, v_b_idle::text || '/' || v_a::text || '/p.jpg',
-      now() + interval '11 minutes');
-  exception when others then
-    get stacked diagnostics v_hint = pg_exception_hint;
-    v_ev_mismatch := coalesce(v_hint, '(힌트 없음)');
-  end;
-
-  v_actual := v_actual || jsonb_build_object(
-    'evidence_no_captured', v_ev_captured_null,
-    'evidence_no_path', v_ev_path_empty,
-    'evidence_before_start', v_ev_before_start,
-    'evidence_mismatch', v_ev_mismatch,
-    -- 네 번의 거부가 아무것도 바꾸지 않았다(상태·내 제출 1행·경로 그대로).
-    'evidence_kept', (select concat_ws('/', b.status, count(s.id)::text,
-                                       coalesce(max(right(s.object_path, 5)), '(없음)'))
-                      from public.battles b
-                      left join public.battle_submissions s
-                        on s.battle_id = b.id and s.user_id = v_a
-                      where b.id = v_b_idle
-                      group by b.status)
-  );
-
-  -- ** 진짜 포기 **: 어긋남 구간이 아닌 포기(t_bot 전)는 그대로 성립해야 한다.
-  -- 위 W1 분기는 "먼저 정산한다"뿐이고 t_bot 전에는 정산이 아무 일도 하지 않으므로, 이 판은
-  -- 상태가 그대로 'active'로 읽혀 포기로 내려간다. 그것이 정확히 여기서 검사하려는 것이다.
-  -- (여기 두는 이유: v_b_idle은 섹션 12의 consent_idle_kept까지 active로 남아 있어야 한다.)
-  perform public.forfeit_battle(v_b_idle);
-
-  v_actual := v_actual || jsonb_build_object(
-    'forfeit_idle_shape', (select concat_ws('/', b.status, (b.winner_id = v_bot)::text,
-                                            (b.forfeited_by = v_a)::text)
-                           from public.battles b where b.id = v_b_idle),
-    'forfeit_idle_outcome', (select concat_ws('/', outcome, score_delta_applied::text)
-                             from public.battle_participants
-                             where battle_id = v_b_idle and user_id = v_a),
-    -- 포기 알림은 생기지 않는다: 본인은 건너뛰고(내 행동의 결과다) 상대는 봇이라 막힌다.
-    -- 섹션 5의 제출 알림도 수신자가 봇이라 막혔으므로 이 대결의 원장은 0행이어야 한다.
-    'forfeit_idle_notify', (select count(*)::text from public.notification_outbox
-                            where battle_id = v_b_idle),
-    -- 포기해도 그날의 횟수는 돌아오지 않는다(오늘 시작한 두 판 그대로).
-    'forfeit_idle_limit_used', public.bot_daily_battles_used(v_a)::text
-  );
-
-  -- -------------------------------------------------------------------------
-  -- 13. 탈퇴: 진행 중 봇전은 승자 없이 cancelled, 점수 변동 없음
+  -- 24. 탈퇴: 진행 중인 연습이 승자 없이 cancelled
   -- -------------------------------------------------------------------------
   perform set_config('request.jwt.claims', json_build_object('sub', v_e, 'role', 'authenticated')::text, true);
-  v_b_del := public.start_bot_battle(v_topic);
+
+  v_b_del := public.start_bot_battle_self('탈퇴로 취소', null);
+  perform public.accept_submission(
+    v_e, v_b_del, v_b_del::text || '/' || v_e::text || '/p.jpg', now(), true);
+
   perform public.delete_account();
 
   v_actual := v_actual || jsonb_build_object(
     'delete_status', (select concat_ws('/', status, coalesce(winner_id::text, 'null'))
                       from public.battles where id = v_b_del),
-    'delete_outcomes', (select concat_ws('/', count(*)::text,
-                                         count(*) filter (where outcome is null)::text,
-                                         count(*) filter (where score_delta_applied is null)::text)
-                        from public.battle_participants where battle_id = v_b_del),
-    'delete_notifications', (select count(*)::text from public.notification_outbox
-                             where battle_id = v_b_del)
+    'delete_outcome', (select concat_ws('/', count(*)::text,
+                              count(*) filter (where outcome is null)::text,
+                              count(*) filter (where score_delta_applied is null)::text)
+                       from public.battle_participants where battle_id = v_b_del),
+    'delete_tombstone', (select (deleted_at is not null)::text
+                         from public.profiles where id = v_e)
   );
 
   -- -------------------------------------------------------------------------
-  -- 14. 봇이 사람처럼 나타나지 않는다
+  -- 25. 봇이 사람처럼 나타나지 않는다
   -- -------------------------------------------------------------------------
   perform set_config('request.jwt.claims', json_build_object('sub', v_c, 'role', 'authenticated')::text, true);
 
@@ -712,23 +989,56 @@ begin
     perform public.get_player_card(v_bot);
   exception when others then
     get stacked diagnostics v_hint = pg_exception_hint;
-    v_card_err := coalesce(v_hint, '(힌트 없음)');
+    v_err_card := coalesce(v_hint, '(힌트 없음)');
   end;
 
   select count(*) into v_recruit_bot
   from public.list_open_recruits(50) as t(item)
   where (t.item -> 'creator' ->> 'user_id')::uuid = v_bot
      or (t.item -> 'battle' ->> 'id')::uuid = any (
-          array[v_b_win, v_b_cl, v_b_lock, v_b_loss, v_b_idle, v_b_nc, v_b_del]);
+          array[v_b_win, v_b_cl, v_b_fail, v_b_none, v_b_rep, v_b_ai, v_b_del]);
 
   v_actual := v_actual || jsonb_build_object(
-    'expose_player_card', v_card_err,
+    'expose_player_card', v_err_card,
     'expose_recruits', v_recruit_bot::text,
-    'expose_bot_deleted_at', (select (deleted_at is null)::text from public.profiles where id = v_bot)
+    'expose_bot_alive', (select (deleted_at is null)::text from public.profiles where id = v_bot)
   );
 
   -- -------------------------------------------------------------------------
-  -- 15. 사람 대결 회귀: 점수 +3 / -1과 전적 카운터가 그대로다
+  -- 26. 권한: anon은 시작 RPC를 부를 수 없고, 주제 테이블은 사라졌다
+  -- -------------------------------------------------------------------------
+  begin
+    execute 'set local role anon';
+    perform public.start_bot_battle_self('anon', null);
+    execute 'reset role';
+  exception when insufficient_privilege then
+    v_err_perm_anon := 'rejected';
+  when others then
+    v_err_perm_anon := '다른 오류: ' || sqlerrm;
+  end;
+  execute 'reset role';
+
+  v_actual := v_actual || jsonb_build_object(
+    'perm_anon_start', v_err_perm_anon,
+    -- C단계가 적용되면 null이다(쓰이지 않는 구조를 남기지 않는다).
+    'perm_topics_table',
+      case when to_regclass('public.bot_battle_topics') is null then 'null' else 'exists' end,
+    -- 권한 표. 앱이 부르는 셋만 authenticated이고 공통 몸통·상한·기본 문장·접수는 전부 막혀 있다
+    -- (accept_submission은 Edge 전용이라 service_role만 부른다).
+    'perm_grants', concat_ws('/',
+      has_function_privilege('authenticated', 'public.get_bot_battle_setup()', 'execute')::text,
+      has_function_privilege('authenticated', 'public.start_bot_battle_self(text,jsonb)', 'execute')::text,
+      has_function_privilege('authenticated', 'public.start_bot_battle_ai(uuid)', 'execute')::text,
+      has_function_privilege('anon', 'public.start_bot_battle_self(text,jsonb)', 'execute')::text,
+      has_function_privilege('authenticated', 'public.start_bot_battle_row(uuid,text,jsonb,text)', 'execute')::text,
+      has_function_privilege('authenticated', 'public.bot_daily_battle_limit()', 'execute')::text,
+      has_function_privilege('authenticated', 'public.bot_self_criteria_default()', 'execute')::text,
+      has_function_privilege('authenticated', 'public.accept_submission(uuid,uuid,text,timestamptz,boolean)', 'execute')::text,
+      has_function_privilege('service_role', 'public.accept_submission(uuid,uuid,text,timestamptz,boolean)', 'execute')::text)
+  );
+
+  -- -------------------------------------------------------------------------
+  -- 27. 사람 대결 회귀: 점수 +3/-1, 전적 카운터, 불복이 잡을 만드는 조건, deferred 거부
   -- -------------------------------------------------------------------------
   insert into public.battles (
     type, status, title, creator_id, opponent_id, duration_minutes,
@@ -739,7 +1049,6 @@ begin
     '["상판이 보인다"]'::jsonb, null, now(), now() + interval '1 day'
   )
   returning id into v_h;
-
   insert into public.battle_participants (battle_id, user_id) values (v_h, v_d);
 
   perform public.accept_submission(v_c, v_h, v_h::text || '/' || v_c::text || '/p.jpg', now());
@@ -749,10 +1058,20 @@ begin
   perform set_config('request.jwt.claims', json_build_object('sub', v_c, 'role', 'authenticated')::text, true);
   perform public.submit_judgment(v_h, 'approve', null);
   perform set_config('request.jwt.claims', json_build_object('sub', v_d, 'role', 'authenticated')::text, true);
+
+  -- ** 'deferred'는 사람이 넣을 수 없다 ** (서버가 봇 행에만 쓴다). 힌트가 없어 메시지로 받는다.
+  begin
+    perform public.submit_judgment(v_h, 'deferred', null);
+  exception when others then
+    v_err_deferred := coalesce(sqlerrm, '(메시지 없음)');
+  end;
+
   perform public.submit_judgment(v_h, 'approve', null);
 
   v_actual := v_actual || jsonb_build_object(
-    'human_shape', (select concat_ws('/', status, (winner_id = v_c)::text, is_bot::text)
+    'human_deferred', v_err_deferred,
+    'human_shape', (select concat_ws('/', status, (winner_id = v_c)::text, is_bot::text,
+                                      coalesce(bot_judge, 'null'))
                     from public.battles where id = v_h),
     'human_c_outcome', (select concat_ws('/', outcome, score_delta_applied::text)
                         from public.battle_participants where battle_id = v_h and user_id = v_c),
@@ -762,425 +1081,311 @@ begin
                       from public.player_stats where user_id = v_c),
     'human_d_stats', (select concat_ws('/', score, wins, losses, draws)
                       from public.player_stats where user_id = v_d),
-    'human_kinds', (select string_agg(distinct kind, ',' order by kind)
-                    from public.notification_outbox where battle_id = v_h),
     'human_verdict_source', (select string_agg(distinct verdict_source, ',')
-                             from public.battle_submissions where battle_id = v_h),
-    -- 봇전으로 올린 점수는 섞이고 전적은 섞이지 않는다.
-    'a_stats', (select concat_ws('/', score, wins, losses, draws)
-                from public.player_stats where user_id = v_a),
-    'e_stats_rows', (select count(*)::text from public.player_stats where user_id = v_e)
+                             from public.battle_submissions where battle_id = v_h)
   );
 
-  -- -------------------------------------------------------------------------
-  -- 16. 권한
-  -- -------------------------------------------------------------------------
-  begin
-    execute 'set local role anon';
-    perform public.start_bot_battle(v_topic);
-    execute 'reset role';
-  exception when insufficient_privilege then
-    v_perm_start_anon := 'rejected';
-  when others then
-    v_perm_start_anon := '다른 오류: ' || sqlerrm;
-  end;
-  execute 'reset role';
+  -- 불복은 그대로 AI 재판정 잡을 만든다(조건이 바뀌지 않았다 — ⓐ의 한 줄을 더했을 뿐이다).
+  insert into public.battles (
+    type, status, title, creator_id, opponent_id, duration_minutes,
+    min_criteria, superiority_criteria, started_at, deadline_at
+  )
+  values (
+    'speed', 'active', '불복 회귀', v_c, v_d, 1440,
+    '["상판이 보인다"]'::jsonb, null, now(), now() + interval '1 day'
+  )
+  returning id into v_h_ai;
+  insert into public.battle_participants (battle_id, user_id) values (v_h_ai, v_d);
 
-  begin
-    execute 'set local role authenticated';
-    perform public.settle_due_bot_battles();
-    execute 'reset role';
-  exception when insufficient_privilege then
-    v_perm_due := 'rejected';
-  when others then
-    v_perm_due := '다른 오류: ' || sqlerrm;
-  end;
-  execute 'reset role';
+  perform public.accept_submission(v_c, v_h_ai, v_h_ai::text || '/' || v_c::text || '/p.jpg', now());
+  perform public.accept_submission(v_d, v_h_ai, v_h_ai::text || '/' || v_d::text || '/p.jpg', now());
 
-  begin
-    execute 'set local role authenticated';
-    perform public.settle_bot_battle(v_b_idle);
-    execute 'reset role';
-  exception when insufficient_privilege then
-    v_perm_one := 'rejected';
-  when others then
-    v_perm_one := '다른 오류: ' || sqlerrm;
-  end;
-  execute 'reset role';
-
-  begin
-    execute 'set local role authenticated';
-    perform public.bot_daily_battles_used(v_a);
-    execute 'reset role';
-  exception when insufficient_privilege then
-    v_perm_used := 'rejected';
-  when others then
-    v_perm_used := '다른 오류: ' || sqlerrm;
-  end;
-  execute 'reset role';
-
-  begin
-    execute 'set local role authenticated';
-    perform public.bot_outcome_score_delta('win');
-    execute 'reset role';
-  exception when insufficient_privilege then
-    v_perm_score := 'rejected';
-  when others then
-    v_perm_score := '다른 오류: ' || sqlerrm;
-  end;
-  execute 'reset role';
-
-  -- 앱이 부르는 두 RPC는 authenticated로 되어야 한다.
+  perform set_config('request.jwt.claims', json_build_object('sub', v_d, 'role', 'authenticated')::text, true);
+  perform public.submit_judgment(v_h_ai, 'reject', null);   -- v_c의 제출을 불복
   perform set_config('request.jwt.claims', json_build_object('sub', v_c, 'role', 'authenticated')::text, true);
-  begin
-    execute 'set local role authenticated';
-    perform public.list_bot_battle_topics();
-    v_settle_perm := public.settle_my_bot_battles();
-    execute 'reset role';
-    v_perm_topics := 'allowed';
-    v_perm_settle_mine := 'allowed';
-  exception when others then
-    execute 'reset role';
-    v_perm_topics := '거부됨: ' || sqlerrm;
-    v_perm_settle_mine := '거부됨: ' || sqlerrm;
-  end;
-  execute 'reset role';
-
-  begin
-    execute 'set local role authenticated';
-    select count(*) into v_topics_rows from public.bot_battle_topics;
-    execute 'reset role';
-  exception when others then
-    execute 'reset role';
-    -- 권한 자체가 없어 예외가 나는 것도 "볼 수 없다"는 같은 결론이다.
-    v_topics_rows := 0;
-  end;
-  execute 'reset role';
+  perform public.submit_judgment(v_h_ai, 'approve', null);
 
   v_actual := v_actual || jsonb_build_object(
-    'perm_start_anon', v_perm_start_anon,
-    'perm_settle_due', v_perm_due,
-    'perm_settle_one', v_perm_one,
-    'perm_daily_used', v_perm_used,
-    'perm_score_delta', v_perm_score,
-    'perm_list_topics', v_perm_topics,
-    'perm_settle_mine', v_perm_settle_mine,
-    'perm_topics_rows', v_topics_rows::text
+    'human_reject_status', (select status from public.battles where id = v_h_ai),
+    'human_reject_jobs', (select concat_ws('/', count(*)::text, max(kind),
+                                           (max(target_id::text) = v_c::text)::text)
+                          from public.ai_judgment_jobs where battle_id = v_h_ai)
   );
 
   -- -------------------------------------------------------------------------
-  -- 17. 봇전에 'reject'가 들어갈 수 있는가 (리뷰 지적 W3-1)
+  -- schema_*: A단계 제약 셋이 잘못된 값을 거부한다
   -- -------------------------------------------------------------------------
-  -- 합격선(AI 호출 0회)은 "min_verdict='reject'에 도달할 식이 없다"에 기대 있고, 그것을 지키는
-  -- 것은 submit_judgment의 **벽 두 겹**뿐이다(그 함수에는 is_bot 분기가 없다).
-  --   ① JUDGING_NOT_OPEN - 봇전은 판정 창이 열린 트랜잭션에서 종결되므로 status가 'judging'으로
-  --      관측되는 순간이 없다.
-  --   ② ALREADY_JUDGED  - 창이 열릴 때 사용자의 자동 승인 행이 PK를 이미 차지한다.
-  -- 두 겹을 각각 **그 벽이 실제로 작동하는 모양으로** 고정하고, 마지막에 두 겹을 치워 보는
-  -- 양성 대조로 "막는 것이 이 둘뿐"임을 드러낸다.
-  --
-  -- ** 이 섹션과 18은 섹션 10(gate_jobs_delta·gate_jobs_mine이 0을 요구한다)보다 뒤에 둔다. **
-  -- 그 측정은 이미 끝났으므로 여기서 생기는 잡이 그 값을 바꾸지 않는다. 그래도 아래에서 잡 행을
-  -- **지워 둔다** - 섹션 18의 close_expired_judging_windows가 전역을 훑기 때문이다.
-  --
-  -- 쓰는 사용자는 v_b다(봇전을 한 판만 썼으므로 하루 3회 중 두 자리가 남아 있다). v_b의
-  -- consent_stats는 섹션 9에서 이미 읽었으므로 여기서 점수가 더 오르는 것은 그 값을 건드리지
-  -- 않는다. 동의가 없어도 봇전은 시작·제출·종결이 전부 된다(그것이 섹션 9의 결론이다).
-  perform set_config('request.jwt.claims', json_build_object('sub', v_b, 'role', 'authenticated')::text, true);
-
-  v_b_judge := public.start_bot_battle(v_topic);   -- v_b의 2번째 판
-
-  perform public.accept_submission(
-    v_b, v_b_judge, v_b_judge::text || '/' || v_b::text || '/p.jpg', now());
-
-  update public.battle_submissions set submitted_at = now() - interval '5 minutes'
-  where battle_id = v_b_judge and user_id = v_b;
-  update public.battle_submissions set submitted_at = now() - interval '1 minute'
-  where battle_id = v_b_judge and user_id = v_bot;
-
-  -- 정상 경로로 종결시킨다(승리 +1). 자동 승인 두 행과 meets_criteria=true가 여기서 생긴다.
-  perform public.settle_bot_battle(v_b_judge);
-
-  -- 벽 ①: 종결된 봇전에는 판정이 들어가지 않는다. **앱이 실제로 만나는 상태가 이것이다.**
   begin
-    perform public.submit_judgment(v_b_judge, 'reject', null);
-  exception when others then
-    get stacked diagnostics v_hint = pg_exception_hint;
-    v_judge_finished := coalesce(v_hint, '(힌트 없음)');
+    update public.battles set bot_judge = 'x' where id = v_b_win;
+  exception when check_violation then
+    v_err_judge_bad := 'rejected';
+  when others then
+    v_err_judge_bad := '다른 오류: ' || sqlerrm;
   end;
 
-  -- 벽 ②: 억지로 judging에 세워도(기한은 미래로 둔다 - 그러지 않으면 JUDGE_WINDOW_CLOSED가 먼저
-  -- 나서 보려는 벽이 가려진다) 자동 승인 행이 PK를 차지하고 있어 거부된다.
-  update public.battles
-  set status = 'judging',
-      judging_opened_at = now(),
-      judge_deadline_at = now() + interval '24 hours'
-  where id = v_b_judge;
-
   begin
-    perform public.submit_judgment(v_b_judge, 'reject', null);
-  exception when others then
-    get stacked diagnostics v_hint = pg_exception_hint;
-    v_judge_forced := coalesce(v_hint, '(힌트 없음)');
+    update public.battle_submissions set verdict_source = 'x'
+    where battle_id = v_b_win and user_id = v_a;
+  exception when check_violation then
+    v_err_source_bad := 'rejected';
+  when others then
+    v_err_source_bad := '다른 오류: ' || sqlerrm;
   end;
 
-  -- ** 양성 대조: 벽 두 겹을 치우면 'reject'가 들어가고 재판정 잡이 생긴다. **
-  -- 자동 승인 행을 지우고(벽 ②) meets_criteria를 비워 "창이 막 열렸다"로 되돌린다 - 그러지 않으면
-  -- min_verdict_effect(제출됨, 'reject', true)가 pass가 되어 불복이 결론을 바꾸지 않는다.
-  -- 이것이 성공하는 것이 **정상**이다: 봇전을 지키는 것은 위 두 겹이고 submit_judgment·
-  -- resolve_battle에는 봇전 분기가 없다. 이 키가 '(거부되지 않음)'이 아닌 값으로 바뀌면 누군가
-  -- 세 번째 벽을 넣은 것이고, 그때는 위 두 벽의 뜻을 다시 읽어야 한다.
-  delete from public.battle_judgments where battle_id = v_b_judge and judge_id = v_b;
-  update public.battle_submissions
-  set meets_criteria = null, verdict_source = null
-  where battle_id = v_b_judge;
+  begin
+    update public.battle_judgments set min_verdict = 'x' where battle_id = v_b_win;
+  exception when check_violation then
+    v_err_verdict_bad := 'rejected';
+  when others then
+    v_err_verdict_bad := '다른 오류: ' || sqlerrm;
+  end;
 
-  v_judge_gap := public.submit_judgment(v_b_judge, 'reject', null);
+  -- 판정자 없는 연습 대결도,
+  begin
+    update public.battles set bot_judge = null where id = v_b_win;
+  exception when check_violation then
+    v_err_pair_null := 'rejected';
+  when others then
+    v_err_pair_null := '다른 오류: ' || sqlerrm;
+  end;
+
+  -- 판정자가 붙은 사람 대결도 없다.
+  begin
+    update public.battles set bot_judge = 'self' where id = v_h;
+  exception when check_violation then
+    v_err_pair_human := 'rejected';
+  when others then
+    v_err_pair_human := '다른 오류: ' || sqlerrm;
+  end;
 
   v_actual := v_actual || jsonb_build_object(
-    'judge_wall_finished', v_judge_finished,
-    'judge_wall_forced', v_judge_forced,
-    -- 불복이 기록됐고 결론이 나지 않아 judging에 머문다(= AI를 기다린다).
-    'judge_gap_status', v_judge_gap,
-    -- 그 잡의 대상은 **봇의 사진 없는 제출**이다(target_id = 봇). 도달할 수 있다면 AI에게 없는
-    -- 사진을 판정하라고 보내는 셈이다 - 벽 두 겹이 왜 합격선인지가 이 한 행에 있다.
-    'judge_gap_jobs', (select concat_ws('/', count(*)::text, max(kind),
-                                        bool_and(target_id = v_bot)::text)
-                       from public.ai_judgment_jobs where battle_id = v_b_judge)
+    'schema_judge_value', v_err_judge_bad,
+    'schema_source_value', v_err_source_bad,
+    'schema_verdict_value', v_err_verdict_bad,
+    'schema_pair_null', v_err_pair_null,
+    'schema_pair_human', v_err_pair_human
   );
 
-  -- 전역을 훑는 섹션 18이 이 잡을 보지 않게 치운다(측정은 위에서 끝났다).
-  delete from public.ai_judgment_jobs where battle_id = v_b_judge;
-
   -- -------------------------------------------------------------------------
-  -- 18. 안전망: 창이 열린 채 남은 봇전도 같은 결론으로 끝난다 (리뷰 지적 W3-2)
+  -- gate_*: ⓑ는 AI와 닿는 테이블에 행을 남기지 않는다
   -- -------------------------------------------------------------------------
-  -- design §3.1 B10은 "B5~B7의 resolve_battle이 예외로 실패해 창이 남은 경우 close_expired_
-  -- judging_windows가 자동 승인을 채우고 **같은 결론**을 낸다"고 주장하는데 한 번도 돌려 보지
-  -- 않았다. 그 사고의 모양(창은 열렸고 자동 승인 행도 meets_criteria도 없다)을 손으로 만들어
-  -- 돌린다. 기대는 섹션 6(B5)과 **같은 결론**이다 - 승리, +1, 전적 카운터 0, 잡 0행.
-  v_b_safe := public.start_bot_battle(v_topic);   -- v_b의 3번째 판(상한에 걸리지 않는다)
-
-  perform public.accept_submission(
-    v_b, v_b_safe, v_b_safe::text || '/' || v_b::text || '/p.jpg', now());
-
-  update public.battle_submissions set submitted_at = now() - interval '5 minutes'
-  where battle_id = v_b_safe and user_id = v_b;
-  update public.battle_submissions set submitted_at = now() - interval '1 minute'
-  where battle_id = v_b_safe and user_id = v_bot;
-
-  -- 판정 기한을 과거로 민다(창이 열린 지 25시간 지났다). 판정 행을 **넣지 않는** 것이 핵심이다.
-  update public.battles
-  set status = 'judging',
-      judging_opened_at = now() - interval '25 hours',
-      judge_deadline_at = now() - interval '1 hour'
-  where id = v_b_safe;
-
-  v_closed_judging := public.close_expired_judging_windows();
+  -- criteria_checks에는 ⓐ용으로 ** 내가 직접 넣은 증서 네 개 ** 만 있어야 한다(ⓑ 경로가 한 행도
+  -- 더하지 않았다는 뜻이다). ai_criteria_calls는 battle-criteria만 쓰므로 0이다.
+  perform set_config('request.jwt.claims', json_build_object('sub', v_a, 'role', 'authenticated')::text, true);
 
   v_actual := v_actual || jsonb_build_object(
-    'safety_closed_any', (v_closed_judging >= 1)::text,
-    'safety_shape', (select concat_ws('/', b.status, (b.winner_id = v_b)::text,
-                                      (b.finished_at is not null)::text)
-                     from public.battles b where b.id = v_b_safe),
-    'safety_outcome', (select concat_ws('/', outcome, score_delta_applied::text)
-                       from public.battle_participants
-                       where battle_id = v_b_safe and user_id = v_b),
-    -- 안전망도 같은 자동 승인 두 행을 쓴다(한쪽은 봇이 낸 것으로 기록된다).
-    'safety_judgments', (select concat_ws('/', count(*)::text, bool_and(auto)::text,
-                                          bool_and(min_verdict = 'approve')::text)
-                         from public.battle_judgments where battle_id = v_b_safe),
-    'safety_verdict_source', (select concat_ws('/', count(*)::text,
-                                               bool_and(verdict_source = 'auto')::text,
-                                               bool_and(meets_criteria)::text)
-                              from public.battle_submissions where battle_id = v_b_safe),
-    'safety_jobs', (select count(*)::text from public.ai_judgment_jobs
-                    where battle_id in (v_b_judge, v_b_safe)),
-    -- v_b 점수: 0 +1(섹션 9의 승) +1(섹션 17의 승) +1(여기) = 3. 전적은 봇전이라 0/0/0 그대로다.
-    'safety_stats', (select concat_ws('/', score, wins, losses, draws)
-                     from public.player_stats where user_id = v_b)
+    'gate_checks', (select count(*)::text from public.criteria_checks
+                    where user_id in (v_a, v_b, v_c, v_d, v_e, v_f, v_g)),
+    'gate_calls', (select count(*)::text from public.ai_criteria_calls
+                   where user_id in (v_a, v_b, v_c, v_d, v_e, v_f, v_g)),
+    'gate_cache_delta', ((select count(*) from public.criteria_cache) - v_base_cache)::text,
+    -- 잡은 둘이다: 사람 대결의 불복 한 건 + ⓐ의 판정 한 건(13번).
+    'gate_jobs_delta', ((select count(*) from public.ai_judgment_jobs) - v_base_jobs)::text,
+    -- ** ⓑ의 합격선은 "내가 판정하는 연습에 잡이 0건"이다. ** ⓐ는 반대로 1건 생겨야 하므로
+    -- is_bot 전체로 세면 ⓐ에서 거짓이 될 규칙을 합격선으로 적는 것이 된다(reviewer 경고 5).
+    'gate_jobs_self', (select count(*)::text from public.ai_judgment_jobs j
+                       join public.battles b on b.id = j.battle_id
+                       where b.is_bot and b.bot_judge = 'self'),
+    -- ⓑ는 기준 생성 하루 10회를 1회도 쓰지 않는다.
+    'gate_criteria_left', (public.get_my_limits() ->> 'criteria_calls_left')
   );
 
   -- -------------------------------------------------------------------------
   -- 기대값
   -- -------------------------------------------------------------------------
-  -- v_a 점수: 10 +1(교체 판 - 포기가 거부되고 승리) +1(승) -1(완료한 패배) -1(완료 못 한 패배)
-  --           -1(진짜 포기, 섹션 12b) = 9. 전적은 0/0/0 그대로다(봇전은 카운터를 건드리지 않는다).
-  -- v_b 점수: 0 +1(섹션 9의 승) +1(섹션 17의 승) +1(섹션 18의 승) = 3
-  --           ** consent_stats('1/0/0/0')와 safety_stats('3/0/0/0')가 다른 것이 정상이다 ** -
-  --           앞은 섹션 9에서, 뒤는 섹션 18에서 읽은 같은 행의 다른 시점이다.
-  -- v_c 점수: 10 +3 = 13(승 1), v_d 점수: 10 -1 = 9(패 1)  <- 사람 대결 표 그대로
-  --
-  -- ** 다섯 묶음으로 쪼개 쓴다. ** PostgreSQL 함수의 인자 상한은 100개라(FUNC_MAX_ARGS)
-  -- 키 전부를 한 jsonb_build_object에 담으면 그 두 배가 인자 수가 되어 호출 자체가 거부된다.
   v_expected := jsonb_build_object(
-    -- 1. 시작
-    'start_topics_limit', '3',
-    'start_topics_left', '3',
-    'start_topics_count', '8',
-    'start_topics_first', '설거지하기',
-    'start_topics_keys', 'duration_minutes,id,min_criteria,title',
-    'start_shape', 'speed/active/true/true/true/' || v_dur::text || '/1/true/true/true/true/true',
-    'start_participants', '2',
-    'start_bot_hidden', 'false',
-    'start_bot_submission', '1',
-    'start_user_submission', '0',
-    -- 2. 하루 3회
-    'limit_4th', 'BOT_DAILY_LIMIT',
-    'limit_used', '3',
-    'limit_left_after', '0',
-    -- 3. 교체·잠김·포기
-    'replace_same_row', 'true',
-    'replace_rows', '1',
-    'replace_path', 'p2.jpg',
-    'replace_submitted_refreshed', 'true',
-    'replace_status', 'active',
-    'replace_judging_opened', 'false',
-    'replace_battle_status', 'active',
-    'replace_locked', 'SUBMISSION_LOCKED',
-    'replace_path_kept', 'p2.jpg',
-    -- ** W1 **: 어긋남 구간의 포기는 거부되고 그 판은 **승리**로 끝난다.
-    -- (옛 기대값은 forfeit_shape='finished/true/true'(승자 봇/포기 나) + forfeit_outcome='forfeit/-1'
-    --  이었다. 그것이 버그를 정답으로 고정해 두고 있었다.)
-    'forfeit_refused', 'BOT_ALREADY_SETTLED',
-    'forfeit_shape', 'finished/true/true',      -- 종결 / 승자는 나 / 아무도 포기하지 않았다
-    'forfeit_outcome', 'win/1',
-    'limit_after_settle', 'BOT_DAILY_LIMIT',
-    'limit_used_after_settle', '3'
+    -- 1. 시작 모양
+    'start_setup_limit', '2',
+    'start_setup_left', '2',
+    'start_setup_default_rows', '1',
+    'start_self_shape', 'speed/active/self/true/true/10',
+    'start_self_copied', '설거지하기/true/true/1',
+    'start_self_deadline', 'true',
+    'start_self_participants', '2',
+    'start_self_bot_row', '1/true/true',
+    'start_self_bot_flag', 'false',
+    'start_self_notify', '0',
+    'tbot_ratio_ok', 'true',
+    -- 2. 기준 기본 문장
+    'start_self_default_null', 'true',
+    'start_self_default_empty', 'true',
+    'start_self_default_blank', 'true',
+    'start_self_default_rows', '1',
+    'start_self_default_same', 'true',
+    -- 3. 입력 거부
+    'start_self_invalid_empty', 'BOT_TITLE_INVALID',
+    'start_self_invalid_blank', 'BOT_TITLE_INVALID',
+    'start_self_invalid_long', 'BOT_TITLE_INVALID',
+    'start_self_invalid_rows', 'BOT_CRITERIA_INVALID',
+    'start_self_invalid_item', 'BOT_CRITERIA_INVALID'
   );
 
   v_expected := v_expected || jsonb_build_object(
-    -- 4. KST 경계
-    'limit_kst_used', '2',
-    'limit_kst_left', '1',
-    -- 5. t_bot 전
-    'idle_accept_opened', 'false',
-    'idle_accept_status', 'active',
-    'idle_settled', '0',
-    'idle_status', 'active',
+    -- 4. ⓐ 시작
+    'start_ai_shape', 'speed/active/ai/true/10',
+    'start_ai_copied', '책상 정리하기/true',
+    'start_ai_consumed', 'true',
+    'start_ai_reuse', 'CHECK_INVALID',
+    'start_ai_quality', 'CHECK_INVALID',
+    'start_ai_jobs', '0',
+    -- 5. 하루 2회
+    'limit_value', '2',
+    'limit_used_2', '2',
+    'limit_third_self', 'BOT_DAILY_LIMIT',
+    'limit_third_ai', 'BOT_DAILY_LIMIT',
+    'limit_check_alive', 'true',
+    'limit_after_forfeit', '2',
+    'limit_after_voided', '1',
+    'limit_after_midnight', '0'
+  );
+
+  v_expected := v_expected || jsonb_build_object(
+    -- 6. ⓑ2 승리
+    'self_win_accept_opened', 'false',
+    'self_win_accept_status', 'active',
+    'self_win_row', 'true/self/true',
+    'self_win_settle', 'finished',
+    'self_win_shape', 'finished/true',
+    'self_win_outcome', 'win/1',
+    'self_win_judgments', 'deferred/approve/true',
+    'self_win_bot_row', 'true/auto',
+    'self_win_stats', '11/0/0/0',
+    'self_win_bot_stats', '0',
+    'self_win_jobs', '0',
+    -- 22. 공개 범위
     'reveal_before', '1',
-    'reveal_tbot_hidden', 'true',
-    'reveal_ts_columns', '6',
-    -- 6. 승리
-    'win_settled_any', 'true',
-    'win_shape', 'finished/true/true',
-    'win_user_outcome', 'win/1',
-    'win_bot_outcome', 'completed_loss/null/true/true',
-    'win_bot_stats_rows', '0',
-    'judgment_rows', '2',
-    'judgment_auto', 'true/true/true',
-    'judgment_verdict_source', 'true/true',
     'reveal_after', '2',
-    -- 7. 완료한 패배
-    'cl_accept_opened', 'true',
-    'cl_accept_status', 'finished',
-    'cl_shape', 'finished/true',
-    'cl_outcome', 'completed_loss/-1'
+    'reveal_judge_visible', 'self',
+    -- C가 bot_topic_id를 지우기 전에는 두 칸이 보인다. ** 이 키가 단계 전환의 실제 단언이다 ** -
+    -- 주제 테이블이 사라졌으면 그 컬럼도 함께 사라져야 한다(둘은 다른 카탈로그 사실이다).
+    'reveal_battle_bot_cols',
+      case when v_topics_gone then 'bot_judge' else 'bot_judge,bot_topic_id' end,
+    -- 7. ⓑ3 완료한 패배
+    'self_cl_accept_opened', 'true',
+    'self_cl_accept_status', 'finished',
+    'self_cl_shape', 'finished/true',
+    'self_cl_outcome', 'completed_loss/-1'
   );
 
   v_expected := v_expected || jsonb_build_object(
-    -- 8. 완료 못 한 패배
-    'loss_settled_any', 'true',
-    'loss_shape', 'finished/true',
-    'loss_outcome', 'loss/-1',
-    'loss_judgments', '1/true',
-    -- 9·12. 동의
-    'consent_settle', 'finished',
+    -- 8. ⓑ4 기준 미달
+    'self_fail_settle', 'finished',
+    'self_fail_shape', 'finished/true',
+    'self_fail_outcome', 'loss/-1',
+    'self_fail_row', 'false/self',
+    'self_fail_jobs', '0',
+    -- 9. ⓑ1 미제출
+    'self_none_settled_any', 'true',
+    'self_none_shape', 'finished/true',
+    'self_none_outcome', 'loss/-1',
+    'self_none_judgments', '1/true',
+    -- 10. 판정 없는 제출
+    'self_required_hint', 'BOT_SELF_VERDICT_REQUIRED',
+    -- 11. 자기 판정 금지
+    'self_forbidden_human', 'BOT_SELF_VERDICT_FORBIDDEN',
+    'self_forbidden_ai', 'BOT_SELF_VERDICT_FORBIDDEN',
+    -- 12. 교체
+    'replace_row', 'true/self/true/true',
+    'replace_rows', '1',
+    'replace_locked', 'SUBMISSION_LOCKED'
+  );
+
+  v_expected := v_expected || jsonb_build_object(
+    -- 13. ⓐ 판정 창 대기 + 잡 1건(멱등)
+    'ai_pending_status', 'judging',
+    'ai_pending_bot_verdict', 'deferred',
+    'ai_pending_my_row', 'null',
+    'ai_pending_jobs', '1/min_criteria/true',
+    -- 17. ⓐ 미제출
+    'ai_none_settled_any', 'true',
+    'ai_none_shape', 'finished/true',
+    'ai_none_outcome', 'loss/-1',
+    'ai_none_jobs', '0',
+    -- 18. 포기
+    'forfeit_shape', 'finished/true/true',
+    'forfeit_outcome', 'forfeit/-1',
+    'forfeit_jobs', '0',
+    'forfeit_notify', '0',
+    -- 19. 새 벽
+    'wall_judging', 'BOT_NO_JUDGMENT',
+    'wall_finished', 'BOT_NO_JUDGMENT',
+    'wall_manual_rows', '0',
+    -- 20. 안전망
+    'safety_closed_any', 'true',
+    'safety_row', 'false/self',
+    'safety_shape', 'finished/true',
+    'safety_outcome', 'loss/-1',
+    'safety_jobs', '0',
+    -- 21. 방어선
+    'defense_settle', 'finished',
+    'defense_row', 'false',
+    'defense_outcome', 'loss/-1'
+  );
+
+  v_expected := v_expected || jsonb_build_object(
+    -- 23. 동의·철회
     'consent_rows', '0',
-    'consent_outcome', 'win/1',
-    'consent_stats', '1/0/0/0',
-    'consent_create_battle', 'CONSENT_REQUIRED',
-    'consent_join_battle', 'CONSENT_REQUIRED',
-    'consent_impact_active', '0',
+    'consent_self_settle', 'finished',
+    'consent_self_outcome', 'win/1',
+    'consent_self_stats', '1/0/0/0',
+    'consent_ai_start', 'CONSENT_REQUIRED',
+    'consent_impact_active', '1',
     'consent_impact_pending', '0',
-    'consent_withdraw_forfeited', '0',
-    'consent_withdraw_cancelled', '0',
-    'consent_idle_kept', 'active',
-    -- 10. 합격선
-    'gate_criteria_checks', '0',
-    'gate_criteria_calls', '0',
-    'gate_cache_delta', '0',
-    'gate_jobs_delta', '0',
-    'gate_jobs_mine', '0',
-    'gate_criteria_left', '10',
-    'gate_draw_voided', '0',
-    'tbot_ratio_ok', 'true'
-  );
-
-  v_expected := v_expected || jsonb_build_object(
-    -- 11. 알림
-    'notify_kinds', 'finished',
-    'notify_bot_rows', '0',
-    -- 3 -> 4. v_b_lock이 포기가 아니라 **내 승리**로 끝나므로 종결 알림이 하나 더 쌓인다.
-    'notify_user_rows', '4',
-    'notify_lock_rows', '1',
-    'notify_is_bot_flag', 'true',
-    -- 13. 탈퇴
+    'consent_impact_titles', '포기되는 연습',
+    'consent_withdraw_forfeited', '1',
+    'consent_withdraw_ai', 'finished/true/true',
+    'consent_withdraw_self', 'active',
+    'consent_withdraw_rows', '0',
+    -- 24. 탈퇴
     'delete_status', 'cancelled/null',
-    'delete_outcomes', '2/2/2',
-    'delete_notifications', '0',
-    -- 14. 봇 노출
+    'delete_outcome', '2/2/2',
+    'delete_tombstone', 'true',
+    -- 25. 봇 노출
     'expose_player_card', 'BOT_NO_STATS',
     'expose_recruits', '0',
-    'expose_bot_deleted_at', 'true',
-    -- 15. 사람 대결 회귀
-    'human_shape', 'finished/true/false',
+    'expose_bot_alive', 'true',
+    -- 26. 권한
+    'perm_anon_start', 'rejected',
+    -- 단계 라벨이다(같은 식에서 나오므로 그 자체가 단언은 아니다 — 위
+    -- reveal_battle_bot_cols가 짝을 검사한다).
+    'perm_topics_table', case when v_topics_gone then 'null' else 'exists' end,
+    'perm_grants', 'true/true/true/false/false/false/false/false/true'
+  );
+
+  v_expected := v_expected || jsonb_build_object(
+    -- 27. 사람 대결 회귀
+    'human_deferred', '판정 값이 올바르지 않습니다.',
+    'human_shape', 'finished/true/false/null',
     'human_c_outcome', 'win/3',
     'human_d_outcome', 'completed_loss/-1',
     'human_c_stats', '13/1/0/0',
     'human_d_stats', '9/0/1/0',
-    'human_kinds', 'finished,judge_turn,submitted',
     'human_verdict_source', 'opponent',
-    -- 8 -> 9. W1이 v_b_lock의 -1을 +1로 바꾸고(+2), 섹션 12b의 진짜 포기가 -1을 더한다.
-    -- 10 +1(v_b_lock 승) +1(v_b_win 승) -1(완료한 패배) -1(완료 못 한 패배) -1(포기) = 9.
-    -- 승/패/무는 전부 봇전이라 0/0/0 그대로다(사람 대결은 v_c·v_d가 치렀다).
-    'a_stats', '9/0/0/0',
-    'e_stats_rows', '0',
-    -- 16. 권한
-    'perm_start_anon', 'rejected',
-    'perm_settle_due', 'rejected',
-    'perm_settle_one', 'rejected',
-    'perm_daily_used', 'rejected',
-    'perm_score_delta', 'rejected',
-    'perm_list_topics', 'allowed',
-    'perm_settle_mine', 'allowed',
-    'perm_topics_rows', '0'
+    'human_reject_status', 'judging',
+    'human_reject_jobs', '1/min_criteria/true',
+    -- 제약
+    'schema_judge_value', 'rejected',
+    'schema_source_value', 'rejected',
+    'schema_verdict_value', 'rejected',
+    'schema_pair_null', 'rejected',
+    'schema_pair_human', 'rejected',
+    -- 합격선
+    'gate_checks', '6',
+    'gate_calls', '0',
+    'gate_cache_delta', '0',
+    'gate_jobs_delta', '2',
+    'gate_jobs_self', '0',
+    'gate_criteria_left', '10'
   );
 
-  v_expected := v_expected || jsonb_build_object(
-    -- 12b. 증거 규칙(봇전에서도 그대로) + 진짜 포기
-    -- 앞의 두 건은 hint가 없어 메시지로 받는다(그 두 가드는 migration에서 hint 없이 raise한다).
-    'evidence_no_captured', '촬영 시각이 필요합니다.',
-    'evidence_no_path', '사진 경로가 필요합니다.',
-    'evidence_before_start', 'CAPTURED_BEFORE_START',
-    'evidence_mismatch', 'CAPTURE_TIME_MISMATCH',
-    'evidence_kept', 'active/1/p.jpg',
-    'forfeit_idle_shape', 'finished/true/true',   -- 종결 / 승자는 봇 / 포기한 사람은 나
-    'forfeit_idle_outcome', 'forfeit/-1',
-    'forfeit_idle_notify', '0',
-    'forfeit_idle_limit_used', '2',
-    -- 17. 벽 두 겹 + 양성 대조
-    'judge_wall_finished', 'JUDGING_NOT_OPEN',
-    'judge_wall_forced', 'ALREADY_JUDGED',
-    'judge_gap_status', 'judging',
-    'judge_gap_jobs', '1/min_criteria/true',
-    -- 18. 안전망(design §3.1 B10)이 섹션 6과 같은 결론을 낸다
-    'safety_closed_any', 'true',
-    'safety_shape', 'finished/true/true',
-    'safety_outcome', 'win/1',
-    'safety_judgments', '2/true/true',
-    'safety_verdict_source', '2/true/true',
-    'safety_jobs', '0',
-    'safety_stats', '3/0/0/0'
-  );
-
-  select coalesce(string_agg(format('%s expected=%s actual=%s', e.key, e.value, coalesce(a.value::text, 'null')), '; '), '')
+  select coalesce(string_agg(format('%s expected=%s actual=%s', e.key, e.value,
+                                    coalesce(a.value::text, 'null')), '; '), '')
   into v_diff
   from jsonb_each(v_expected) e
   left join jsonb_each(v_actual) a on a.key = e.key
   where a.value is distinct from e.value;
 
-  raise exception 'SMOKE RESULT ok=% % (settle_due=%, settle_expired=%)', v_diff = '',
+  raise exception 'SMOKE RESULT ok=% % (settle_expired=%, closed=%)', v_diff = '',
     case when v_diff = '' then '' else ' FAILURES: ' || v_diff end,
-    v_settle_due, v_settle_exp;
+    v_settle_exp, v_closed;
 end $$;

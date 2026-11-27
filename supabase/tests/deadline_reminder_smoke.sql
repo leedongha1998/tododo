@@ -39,7 +39,6 @@ declare
   v_b uuid := gen_random_uuid();
   v_c uuid := gen_random_uuid();
   v_u uuid := gen_random_uuid();
-  v_topic uuid;
 
   v_q1 uuid := gen_random_uuid();   -- 품질전 3h 남음: A 미제출 O, B 제출 X
   v_s1 uuid := gen_random_uuid();   -- 속도전 3h 남음: A 제출 X, B 미제출 O
@@ -86,10 +85,6 @@ begin
     (v_u, 'deadline-smoke-u@example.invalid', '임박U')
   ) as u(id, email, name);
 
-  -- 봇전 행에는 주제가 짝으로 붙어야 한다(battles_bot_topic_pair_check). 어느 주제든 된다 -
-  -- 기간은 아래에서 직접 정하고, 주제의 기간과 맞아야 한다는 제약은 없다.
-  select id into v_topic from public.bot_battle_topics order by active desc, id limit 1;
-
   v_ours := array[v_q1, v_s1, v_p1, v_j1, v_f1, v_e1, v_l1, v_l2, v_h1, v_h2, v_h3,
                   v_bb1, v_bb2, v_bb3, v_bb4, v_bb5, v_bb6];
 
@@ -103,7 +98,7 @@ begin
   insert into public.battles (
     id, type, status, title, creator_id, opponent_id, duration_minutes,
     min_criteria, superiority_criteria, started_at, deadline_at,
-    judging_opened_at, judge_deadline_at, winner_id, is_bot, bot_topic_id
+    judging_opened_at, judge_deadline_at, winner_id, is_bot, bot_judge
   )
   select
     v.id, v.type, v.status, v.title, v.creator, v.opponent, v.mins,
@@ -115,7 +110,9 @@ begin
     case when v.status = 'judging' then now() + v.left_ + interval '24 hours' end,
     case when v.status = 'finished' then v.creator end,
     v.is_bot,
-    case when v.is_bot then v_topic end
+    -- 봇전 행에는 판정자가 짝으로 붙어야 한다(battles_bot_judge_pair_check). 이 스모크는 알림만
+    -- 보므로 어느 쪽이든 된다 - AI를 부르지 않는 'self'를 쓴다.
+    case when v.is_bot then 'self' end
   from (values
     (v_q1,  'quality', 'active',   '임박 품질전',      v_a, v_b,   1440, interval '3 hours',              false),
     (v_s1,  'speed',   'active',   '임박 속도전',      v_a, v_b,   1440, interval '3 hours',              false),

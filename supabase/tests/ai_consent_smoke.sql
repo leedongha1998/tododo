@@ -191,7 +191,12 @@ begin
     'insert_no_consent', 'RLS 차단',
     'insert_consented', 'RLS 차단',
     'anon_denied', '권한 없음',
-    'impact', jsonb_build_object('active_count', 2, 'pending_count', 1),
+    -- active_titles는 2026-11-27 bot-battle-judged B단계가 더했다(철회로 포기되는 대상을 개수가
+    -- 아니라 제목으로 보여 준다 - 진행 중인 "내가 판정" 연습이 있는 사용자가 0개를 버그로 읽지
+    -- 않게). 오래된 순 최대 3개라 순서가 고정이다.
+    'impact', jsonb_build_object('active_count', 2,
+                                 'active_titles', jsonb_build_array('진행 중 속도전', '판정 중 품질전'),
+                                 'pending_count', 1),
     'withdraw', jsonb_build_object('forfeited', 2, 'cancelled', 1),
     'w1', 'finished/B/A',
     'w2', 'finished/B/A',

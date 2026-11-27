@@ -6,6 +6,7 @@ import '../../../core/widgets/app_loader.dart';
 import '../../../core/widgets/app_panel.dart';
 import '../../../core/widgets/app_tag.dart';
 import '../../../core/widgets/keep_words_text.dart';
+import '../../battle/domain/bot_battle_rules.dart';
 import '../../battle/presentation/battle_chips.dart';
 import '../../battle/presentation/battle_detail_screen.dart';
 import '../domain/battle_record.dart';
@@ -92,6 +93,12 @@ class BattleRecordTile extends StatelessWidget {
                     if (record.battle.isBot) ...[
                       const AppTag(label: AppStrings.botBattleBadge, style: neutralTagStyle),
                       const SizedBox(width: 8),
+                      // 누가 판정했는지도 함께 말한다 — 같은 연습 기록이라도 AI가 본 판과 내가
+                      // 누른 판은 다른 사실이다(과거 기록에는 태그가 없다).
+                      if (botJudgeTagLabel(botJudgeOf(record.battle.botJudge)) case final tag?) ...[
+                        AppTag(label: tag, style: neutralTagStyle),
+                        const SizedBox(width: 8),
+                      ],
                     ],
                     Flexible(
                       child: KeepWordsText(

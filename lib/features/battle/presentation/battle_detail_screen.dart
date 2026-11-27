@@ -113,13 +113,14 @@ class BattleDetailScreen extends ConsumerWidget {
                 _BattleHeader(detail: detail, now: now),
                 const SizedBox(height: 24),
                 _ResultBanner(detail: detail),
-                // 연습 대결은 판정 창에 머물지 않는다(창이 열리는 순간 서버가 같은 트랜잭션에서
-                // 종결한다). 사고로 창이 남은 드문 경우에만 이 한 줄이 보인다 — 묻는 것은 없다.
+                // 연습 대결의 판정 창에서는 **묻는 것이 없다.** 내가 판정하는 길은 제출 자리에서
+                // 이미 판정했고(창이 열리는 트랜잭션에서 종결된다), AI가 판정하는 길은 여기서
+                // 기다린다 — 그것이 연습 대결이 이 자리에 머무는 유일한 경우다.
                 if (detail.isJudging && detail.isBot)
-                  const AppPanel.tone(
-                    tone: AppTone.neutral,
-                    icon: AppIcons.info,
-                    child: KeepWordsText(AppStrings.botBattleNoJudgment),
+                  AppPanel.tone(
+                    tone: detail.botJudge == BotJudge.ai ? AppTone.info : AppTone.neutral,
+                    icon: detail.botJudge == BotJudge.ai ? AppIcons.aiReview : AppIcons.info,
+                    child: KeepWordsText(botBattleJudgingNotice(detail.botJudge)),
                   )
                 // 상호 판정 창. 내 차례면 판정 섹션이 상대 사진을 크게 보여 주므로 양쪽 증거
                 // 블록을 겹쳐 그리지 않는다. 판정을 보낸 뒤에는 두 사진을 함께 보여 준다.
@@ -212,6 +213,10 @@ class _BattleHeader extends StatelessWidget {
             // 새 팔레트 값을 만들지 않고 기존 중립 태그 모양을 쓴다.
             if (detail.isBot)
               const AppTag(label: AppStrings.botBattleBadge, style: neutralTagStyle),
+            // **누가 판정했는지가 보인다**(spec): 판정자가 승부의 근거이므로 뭉개면 "왜 저번엔 AI
+            // 판정 사유가 있었는데 이번엔 없지"를 설명받지 못한다. 과거 기록에는 태그가 없다.
+            if (botJudgeTagLabel(detail.botJudge) case final judgeTag?)
+              AppTag(label: judgeTag, style: neutralTagStyle),
           ],
         ),
         if (submitDeadline != null) ...[
@@ -420,8 +425,16 @@ class _ResultBanner extends StatelessWidget {
 String? _subtitleOf(BattleDetail detail) {
   if (detail.didIForfeit) return AppStrings.battleLostByForfeit;
   if (detail.didOpponentForfeit) return AppStrings.battleWonByForfeit;
-  // 연습 대결은 완료한 패배와 미착수가 같은 점수(-1)라 점수로는 구분되지 않는다. 문장이 가른다.
-  if (detail.isBot) return botResultSubtitle(detail.me.outcome);
+  // 연습 대결은 승 +1 / 그 밖 -1이라 완료한 패배·미제출·기준 미달이 점수로 구분되지 않는다.
+  // 그 차이를 말하는 것은 이 문장뿐이고, 판단 근거는 전부 서버 값이다(상태·outcome·제출 행).
+  if (detail.isBot) {
+    return botResultSubtitle(
+      status: detail.battle.status,
+      outcome: detail.me.outcome,
+      hasSubmission: detail.mySubmission != null,
+      meetsCriteria: detail.myMeetsCriteria,
+    );
+  }
   // 속도전에서 졌지만 기준은 통과한 경우. 감점이 -3이 아니라 -1인 이유를 말해 준다.
   if (detail.didICompleteButLose) return AppStrings.battleCompletedLoss;
   // 품질전에서 상대가 끝내 내지 않아 AI 판정 없이 이긴 경우.

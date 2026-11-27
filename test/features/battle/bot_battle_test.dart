@@ -8,41 +8,23 @@ import 'package:todododo/features/battle/data/battle.dart';
 import 'package:todododo/features/battle/data/battle_participant.dart';
 import 'package:todododo/features/battle/data/battle_repository.dart';
 import 'package:todododo/features/battle/data/battle_submission.dart';
-import 'package:todododo/features/battle/data/bot_battle_topic.dart';
 import 'package:todododo/features/battle/data/player_card.dart';
 import 'package:todododo/features/battle/data/vs_intro_seen_store.dart';
 import 'package:todododo/features/battle/domain/battle_detail.dart';
 import 'package:todododo/features/battle/domain/battle_outcome.dart';
 import 'package:todododo/features/battle/domain/battle_providers.dart';
 import 'package:todododo/features/battle/presentation/battle_detail_screen.dart';
-import 'package:todododo/features/battle/presentation/bot_battle_topics_screen.dart';
 import 'package:todododo/features/profile/domain/battle_record.dart';
 import 'package:todododo/features/profile/presentation/battle_records_screen.dart';
 
 import '../../helpers/text_finders.dart';
 
-/// 연습 대결(봇전) 화면. **승패·점수·상태는 전부 서버 값**이므로 여기서 보는 것은
-/// "무엇을 보여 주고 무엇을 묻지 않는가"뿐이다 — 특히 **판정을 묻지 않는 것**이 중요하다
-/// (불복이라는 입력이 서버에 들어올 수 없어야 AI 호출 0회가 지켜진다).
+/// 연습 대결 상세와 결과. **승패·점수·상태는 전부 서버 값**이므로 여기서 보는 것은
+/// "무엇을 보여 주고 무엇을 묻지 않는가"뿐이다 — 특히 **상호 판정을 묻지 않는 것**(그 입력이
+/// 서버에 들어올 자리가 없다)과 **누가 판정했는지가 보이는 것**이 중요하다.
 class _BotRepository implements BattleRepository {
-  _BotRepository({this.topics = const [], this.dailyLeft = 3});
-
-  final List<BotBattleTopic> topics;
-  final int dailyLeft;
-
-  final startedTopicIds = <String>[];
   final playerCardCalls = <String>[];
   int settleCalls = 0;
-
-  @override
-  Future<BotBattleTopics> listBotBattleTopics() async =>
-      BotBattleTopics(dailyLimit: 3, dailyLeft: dailyLeft, topics: topics);
-
-  @override
-  Future<String> startBotBattle(String topicId) async {
-    startedTopicIds.add(topicId);
-    return 'b1';
-  }
 
   @override
   Future<int> settleMyBotBattles() async {
@@ -74,46 +56,22 @@ class _SeenAllStore implements VsIntroSeenStore {
   Future<void> markSeen(String userId, String battleId) async {}
 }
 
-const _topic = BotBattleTopic(
-  id: 't1',
-  title: '설거지하기',
-  minCriteria: ['싱크대 안에 씻지 않은 그릇이나 컵이 보이지 않는다', '싱크대 바닥에 음식물 찌꺼기가 남아 있지 않다'],
-  durationMinutes: 10,
-);
+final _now = DateTime(2026, 11, 27, 12);
 
-const _topic2 = BotBattleTopic(
-  id: 't2',
-  title: '쓰레기통 비우기',
-  minCriteria: ['쓰레기통 안이 비어 있거나 새 봉투가 끼워져 있다'],
-  durationMinutes: 5,
-);
-
-Widget _topicsScreen(_BotRepository repository) {
-  return ProviderScope(
-    overrides: [
-      battleRepositoryProvider.overrideWithValue(repository),
-      // 시작에 성공하면 그 대결 상세로 갈아 끼운다. 그 화면이 서버를 다시 읽지 않게 둔다.
-      battleDetailProvider('b1').overrideWith((ref) async => _botDetail()),
-      vsIntroSeenStoreProvider.overrideWithValue(const _SeenAllStore()),
-    ],
-    child: const MaterialApp(home: BotBattleTopicsScreen()),
-  );
-}
-
-final _now = DateTime(2026, 11, 21, 12);
-
-BattleSubmission _mySubmission({String? verdictSource}) => BattleSubmission(
+BattleSubmission _mySubmission({String? verdictSource, bool? meetsCriteria = true}) =>
+    BattleSubmission(
       id: 1,
       battleId: 'b1',
       userId: 'me',
       objectPath: 'b1/me/photo.jpg',
       capturedAt: _now.add(const Duration(minutes: 3)),
       submittedAt: _now.add(const Duration(minutes: 3)),
-      meetsCriteria: true,
+      meetsCriteria: meetsCriteria,
       verdictSource: verdictSource,
     );
 
-/// 봇의 제출 행. **사진도 촬영 시각도 없다**(서버가 null로 둔다).
+/// 봇의 제출 행. **사진도 촬영 시각도 없다**(서버가 null로 둔다). 판정 대상이 아니므로
+/// 판정 창이 열릴 때 자동으로 유효한 완료가 된다.
 BattleSubmission _botSubmission() => BattleSubmission(
       id: 2,
       battleId: 'b1',
@@ -124,6 +82,7 @@ BattleSubmission _botSubmission() => BattleSubmission(
     );
 
 BattleDetail _botDetail({
+  String judge = 'self',
   String status = 'active',
   String? myOutcome,
   int? scoreDelta,
@@ -143,11 +102,11 @@ BattleDetail _botDetail({
     startedAt: _now,
     deadlineAt: _now.add(const Duration(minutes: 10)),
     judgingOpenedAt: status == 'active' ? null : _now.add(const Duration(minutes: 6)),
-    judgeDeadlineAt: status == 'judging' ? _now.add(const Duration(hours: 24)) : null,
+    judgeDeadlineAt: status == 'active' ? null : _now.add(const Duration(hours: 24)),
     durationMinutes: 10,
     minCriteria: const ['싱크대 안에 씻지 않은 그릇이나 컵이 보이지 않는다'],
     isBot: true,
-    botTopicId: 't1',
+    botJudge: judge,
   );
   return BattleDetail(
     battle: battle,
@@ -179,146 +138,132 @@ Widget _detailScreen(BattleDetail detail, _BotRepository repository) {
   );
 }
 
+Finder _tag(String label) => find.byWidgetPredicate(
+      (widget) => widget is AppTag && widget.label == label,
+    );
+
 void main() {
-  group('주제 고르기', () {
-    testWidgets('주제 카드마다 제목·기간·최소 기준이 보이고 남은 횟수를 말한다', (tester) async {
-      final repository = _BotRepository(topics: const [_topic, _topic2], dailyLeft: 2);
-      await tester.pumpWidget(_topicsScreen(repository));
-      await tester.pumpAndSettle();
-
-      expect(findText(AppStrings.botBattleTopicsIntro), findsOneWidget);
-      expect(findText(AppStrings.botBattleDailyLeft(2, 3)), findsOneWidget);
-      expect(findText('설거지하기'), findsOneWidget);
-      expect(findText('쓰레기통 비우기'), findsOneWidget);
-      // 기간은 주제에 붙어 있다(사용자가 고르지 않는다).
-      expect(findText('10분'), findsOneWidget);
-      expect(findText('5분'), findsOneWidget);
-      // 무엇을 찍어야 하는지가 고르는 근거라 기준을 접지 않고 보여 준다.
-      expect(findText(_topic.minCriteria.first), findsOneWidget);
-      // 횟수가 남아 있으면 "다 썼다" 안내는 없다.
-      expect(findText(AppStrings.botBattleDailyNone), findsNothing);
-    });
-
-    testWidgets('오늘 횟수를 다 쓰면 카드는 그대로 보이고 시작만 막힌다', (tester) async {
-      final repository = _BotRepository(topics: const [_topic], dailyLeft: 0);
-      await tester.pumpWidget(_topicsScreen(repository));
-      await tester.pumpAndSettle();
-
-      expect(findText(AppStrings.botBattleDailyNone), findsOneWidget);
-      // 무엇을 할 수 있는 기능인지는 보여 준다.
-      expect(findText('설거지하기'), findsOneWidget);
-
-      await tester.tap(findText('설거지하기'));
-      await tester.pumpAndSettle();
-      // 확인 시트가 열리지 않는다(서버도 BOT_DAILY_LIMIT으로 거부한다).
-      expect(findText(AppStrings.botBattleStartConfirmTitle), findsNothing);
-      expect(repository.startedTopicIds, isEmpty);
-    });
-
-    testWidgets('운영자가 주제를 전부 내리면 그 사실만 말한다', (tester) async {
-      await tester.pumpWidget(_topicsScreen(_BotRepository()));
-      await tester.pumpAndSettle();
-
-      expect(findText(AppStrings.botBattleTopicsEmpty), findsOneWidget);
-    });
-
-    testWidgets('확인 시트는 상대가 봇이라는 것·점수·하루 3회를 시작 전에 말한다', (tester) async {
-      final repository = _BotRepository(topics: const [_topic]);
-      await tester.pumpWidget(_topicsScreen(repository));
-      await tester.pumpAndSettle();
-
-      await tester.tap(findText('설거지하기'));
-      await tester.pumpAndSettle();
-
-      expect(findText(AppStrings.botBattleStartConfirmTitle), findsOneWidget);
-      expect(findText(AppStrings.botBattleStartNoticeBot), findsOneWidget);
-      expect(findText(AppStrings.botBattleStartNoticeScore), findsOneWidget);
-      // 기준은 시작 전에 공개된다(사람 대결과 같은 규칙). 뒤에 깔린 주제 카드에도 같은 글이
-      // 있으므로 두 번 잡힌다.
-      expect(findText(_topic.minCriteria.last), findsNWidgets(2));
-      // 봇의 목표 시각은 비율도 숫자도 적지 않는다.
-      expect(findTextContaining('50'), findsNothing);
-      expect(findTextContaining('85'), findsNothing);
-    });
-
-    testWidgets('시작은 주제 id 하나만 보낸다', (tester) async {
-      final repository = _BotRepository(topics: const [_topic]);
-      await tester.pumpWidget(_topicsScreen(repository));
-      await tester.pumpAndSettle();
-
-      await tester.tap(findText('설거지하기'));
-      await tester.pumpAndSettle();
-      await tester.tap(findWidgetWithText(FilledButton, AppStrings.botBattleStart));
-      await tester.pumpAndSettle();
-
-      expect(repository.startedTopicIds, ['t1']);
-    });
-  });
-
-  group('봇전 상세', () {
-    testWidgets('진행 중에는 연습 배지와 상대 칸 안내가 보이고 전적을 조회하지 않는다', (tester) async {
+  group('진행 중', () {
+    testWidgets('연습 배지와 판정자 태그가 함께 보이고 전적을 조회하지 않는다', (tester) async {
       final repository = _BotRepository();
       await tester.pumpWidget(_detailScreen(_botDetail(), repository));
       await tester.pumpAndSettle();
 
-      expect(
-        find.byWidgetPredicate(
-          (widget) => widget is AppTag && widget.label == AppStrings.botBattleBadge,
-        ),
-        findsOneWidget,
-      );
+      expect(_tag(AppStrings.botBattleBadge), findsOneWidget);
+      // **누가 판정하는지가 보인다** — 판정자가 승부의 근거이므로 뭉개지 않는다.
+      expect(_tag(AppStrings.botBattleJudgeTagSelf), findsOneWidget);
       expect(findText('연습 봇'), findsOneWidget);
       expect(findText(AppStrings.botBattleOpponentLabel), findsOneWidget);
-      // 봇 칸은 빈 칸도 가짜 이미지도 아니다 — 사실과 "기간 안 어느 시각에 완료한다"를 적는다.
+      // 봇 칸은 빈 칸도 가짜 이미지도 아니다 — 사실과 "기간 안 어느 시각에 완료한다"를 적고,
+      // 누가 내 사진을 판정하는지도 그 자리에서 말한다.
       expect(findText(AppStrings.botBattleNoEvidence), findsOneWidget);
       expect(findText(AppStrings.botBattleOpponentWaiting), findsOneWidget);
+      expect(findText(AppStrings.botBattleJudgeNoticeSelf), findsOneWidget);
       // 점수·승패 숫자가 한 자도 없다(조회 자체를 하지 않는다).
       expect(repository.playerCardCalls, isEmpty);
-      // 묻는 것이 없다.
+      // 상호 판정을 묻지 않는다.
       expect(findText(AppStrings.battleJudgmentMinQuestion), findsNothing);
       expect(findText(AppStrings.battleJudgmentFailed), findsNothing);
-      // 사진 마감은 보이고 판정 마감 줄은 없다(봇전은 판정 창에 머물지 않는다).
+      // 사진 마감은 보이고 **판정 기한 줄은 없다**(그 기한이 걸리는 경로가 없다).
       expect(findTextContaining(AppStrings.battleSubmitDeadlineLabel), findsOneWidget);
       expect(findTextContaining(AppStrings.battleJudgeDeadlineLabel), findsNothing);
       // 빠져나가는 유일한 길은 그대로 있다.
       expect(findText(AppStrings.battleForfeit), findsWidgets);
     });
 
-    testWidgets('판정 창이 남는 드문 경우에도 묻지 않고 한 줄만 말한다', (tester) async {
+    testWidgets('AI가 판정하는 길에서는 그 사실을 상대 칸이 말한다', (tester) async {
+      await tester.pumpWidget(_detailScreen(_botDetail(judge: 'ai'), _BotRepository()));
+      await tester.pumpAndSettle();
+
+      expect(_tag(AppStrings.botBattleJudgeTagAi), findsOneWidget);
+      expect(findText(AppStrings.botBattleJudgeNoticeAi), findsOneWidget);
+    });
+
+    testWidgets('이 변경 전 기록에는 판정자 태그를 붙이지 않는다', (tester) async {
+      await tester.pumpWidget(_detailScreen(_botDetail(judge: 'auto'), _BotRepository()));
+      await tester.pumpAndSettle();
+
+      expect(_tag(AppStrings.botBattleBadge), findsOneWidget);
+      expect(_tag(AppStrings.botBattleJudgeTagAi), findsNothing);
+      expect(_tag(AppStrings.botBattleJudgeTagSelf), findsNothing);
+      // 폐기된 "봇은 판정하지 않아 그대로 인정됐어요"를 되살리지 않는다.
+      expect(findText(AppStrings.botBattleJudgeNoticeSelf), findsNothing);
+      expect(findText(AppStrings.botBattleJudgeNoticeAi), findsNothing);
+    });
+  });
+
+  group('판정 창', () {
+    testWidgets('AI 판정을 기다리는 동안 그 사실만 말하고 묻지 않는다', (tester) async {
       await tester.pumpWidget(
-        _detailScreen(_botDetail(status: 'judging', myHasSubmitted: true), _BotRepository()),
+        _detailScreen(
+          _botDetail(judge: 'ai', status: 'judging', myHasSubmitted: true),
+          _BotRepository(),
+        ),
       );
       await tester.pumpAndSettle();
 
-      expect(findText(AppStrings.botBattleNoJudgment), findsOneWidget);
+      expect(findText(AppStrings.botBattleJudgingAi), findsOneWidget);
       expect(findText(AppStrings.battleJudgmentMinQuestion), findsNothing);
       expect(findText(AppStrings.battleJudgmentPassed), findsNothing);
       expect(findText(AppStrings.battleJudgmentFailed), findsNothing);
+      // 판정 기한 줄을 그리지 않는다(10분 연습에서 "23시간 59분 남음"은 거짓에 가깝다).
+      expect(findTextContaining(AppStrings.battleJudgeDeadlineLabel), findsNothing);
     });
 
-    testWidgets('종결 뒤에는 봇 완료 시각과 자동 인정 설명이 보인다', (tester) async {
+    testWidgets('내가 판정하는 길의 창이 사고로 남으면 끝났다고만 말한다', (tester) async {
+      await tester.pumpWidget(
+        _detailScreen(
+          _botDetail(status: 'judging', myHasSubmitted: true),
+          _BotRepository(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(findText(AppStrings.botBattleJudgingDone), findsOneWidget);
+      expect(findText(AppStrings.battleJudgmentMinQuestion), findsNothing);
+    });
+  });
+
+  group('결과', () {
+    testWidgets('이기면 봇보다 먼저 완료했다고 말하고 내 판정이 남는다', (tester) async {
       final detail = _botDetail(
         status: 'finished',
-        winnerId: 'bot',
-        myOutcome: 'completed_loss',
-        scoreDelta: -1,
+        winnerId: 'me',
+        myOutcome: 'win',
+        scoreDelta: 1,
         myHasSubmitted: true,
-        submissions: [_mySubmission(verdictSource: 'auto'), _botSubmission()],
+        submissions: [_mySubmission(verdictSource: 'self'), _botSubmission()],
       );
       await tester.pumpWidget(_detailScreen(detail, _BotRepository()));
       await tester.pumpAndSettle();
 
-      // 결과·점수는 서버 값 그대로, 부제만 봇전 문구로 갈린다.
+      expect(findText(AppStrings.battleYouWon), findsOneWidget);
+      expect(findText(AppStrings.botBattleWon), findsOneWidget);
+      expect(findText(AppStrings.battleScoreDelta(1)), findsOneWidget);
+      // **결과를 "앱이 인정함"이 아니라 "내가 인정함"으로 말한다**(T18과 함께 두는 두 번째 장치).
+      expect(findText(AppStrings.botBattleVerdictSelfPass), findsOneWidget);
+    });
+
+    testWidgets('기준을 통과하지 못해 졌으면 미제출과 다른 문장을 쓴다', (tester) async {
+      final detail = _botDetail(
+        status: 'finished',
+        winnerId: 'bot',
+        myOutcome: 'loss',
+        scoreDelta: -1,
+        myHasSubmitted: true,
+        submissions: [
+          _mySubmission(verdictSource: 'self', meetsCriteria: false),
+          _botSubmission(),
+        ],
+      );
+      await tester.pumpWidget(_detailScreen(detail, _BotRepository()));
+      await tester.pumpAndSettle();
+
       expect(findText(AppStrings.battleYouLost), findsOneWidget);
-      expect(findText(AppStrings.botBattleCompletedLoss), findsOneWidget);
-      // 사람 대결의 "감점이 줄었다" 설명은 쓰지 않는다(봇전은 -1 하나뿐이다).
-      expect(findText(AppStrings.battleCompletedLoss), findsNothing);
-      expect(findText(AppStrings.battleScoreDelta(-1)), findsOneWidget);
-      // 봇 칸: 사진 자리를 비우지 않고 완료 시각과 사실을 둔다.
-      expect(findTextContaining(AppStrings.botBattleDoneAtLabel), findsOneWidget);
-      expect(findText(AppStrings.botBattleNoEvidence), findsOneWidget);
-      // 내 사진은 "봇이 판정하지 않아 그대로 인정됐다"로 설명한다.
-      expect(findText(AppStrings.botBattleAutoApproved), findsOneWidget);
+      // 점수는 미제출과 같은 -1이지만 **사용자에게 하는 말이 다르다.**
+      expect(findText(AppStrings.botBattleFailedCriteria), findsOneWidget);
+      expect(findText(AppStrings.botBattleLossNoSubmission), findsNothing);
+      expect(findText(AppStrings.botBattleVerdictSelfFail), findsOneWidget);
     });
 
     testWidgets('사진을 내지 않고 마감까지 두면 그 사실을 부제가 말한다', (tester) async {
@@ -333,28 +278,63 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(findText(AppStrings.botBattleLossNoSubmission), findsOneWidget);
+      expect(findText(AppStrings.botBattleFailedCriteria), findsNothing);
       expect(findText(AppStrings.battleEvidenceNoSubmission), findsOneWidget);
     });
 
-    testWidgets('이기면 봇보다 먼저 완료했다고 말한다', (tester) async {
+    testWidgets('기준은 통과했지만 봇이 먼저 완료한 경우 (두 길에서 참이 됐다)', (tester) async {
       final detail = _botDetail(
+        status: 'finished',
+        winnerId: 'bot',
+        myOutcome: 'completed_loss',
+        scoreDelta: -1,
+        myHasSubmitted: true,
+        submissions: [_mySubmission(verdictSource: 'self'), _botSubmission()],
+      );
+      await tester.pumpWidget(_detailScreen(detail, _BotRepository()));
+      await tester.pumpAndSettle();
+
+      expect(findText(AppStrings.botBattleCompletedLoss), findsOneWidget);
+      // 사람 대결의 "감점이 줄었다" 설명은 쓰지 않는다(연습은 -1 하나뿐이다).
+      expect(findText(AppStrings.battleCompletedLoss), findsNothing);
+      // 봇 칸: 사진 자리를 비우지 않고 완료 시각과 사실을 둔다.
+      expect(findTextContaining(AppStrings.botBattleDoneAtLabel), findsOneWidget);
+      expect(findText(AppStrings.botBattleNoEvidence), findsOneWidget);
+    });
+
+    testWidgets('AI가 판정한 결과는 AI가 봤다고 말한다', (tester) async {
+      final detail = _botDetail(
+        judge: 'ai',
         status: 'finished',
         winnerId: 'me',
         myOutcome: 'win',
         scoreDelta: 1,
         myHasSubmitted: true,
-        submissions: [_mySubmission(verdictSource: 'auto'), _botSubmission()],
+        submissions: [_mySubmission(verdictSource: 'ai'), _botSubmission()],
       );
       await tester.pumpWidget(_detailScreen(detail, _BotRepository()));
       await tester.pumpAndSettle();
 
-      expect(findText(AppStrings.battleYouWon), findsOneWidget);
-      expect(findText(AppStrings.botBattleWon), findsOneWidget);
-      expect(findText(AppStrings.battleScoreDelta(1)), findsOneWidget);
+      expect(findText(AppStrings.botBattleVerdictAi), findsOneWidget);
+      expect(findText(AppStrings.botBattleVerdictSelfPass), findsNothing);
+    });
+
+    testWidgets('무효로 끝나면 그날의 횟수가 돌아왔다고 말한다', (tester) async {
+      final detail = _botDetail(
+        judge: 'ai',
+        status: 'voided',
+        myHasSubmitted: true,
+        submissions: [_mySubmission(meetsCriteria: null), _botSubmission()],
+      );
+      await tester.pumpWidget(_detailScreen(detail, _BotRepository()));
+      await tester.pumpAndSettle();
+
+      expect(findText(AppStrings.battleVoidedMessage), findsOneWidget);
+      expect(findText(AppStrings.botBattleVoidedRefund), findsOneWidget);
     });
   });
 
-  testWidgets('기록 카드에 연습 배지가 붙는다', (tester) async {
+  testWidgets('기록 카드에 연습 배지와 판정자 태그가 붙는다', (tester) async {
     final battle = Battle(
       id: 'b1',
       type: 'speed',
@@ -365,7 +345,7 @@ void main() {
       winnerId: 'me',
       createdAt: _now,
       isBot: true,
-      botTopicId: 't1',
+      botJudge: 'self',
     );
     await tester.pumpWidget(
       MaterialApp(
@@ -382,12 +362,8 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(
-      find.byWidgetPredicate(
-        (widget) => widget is AppTag && widget.label == AppStrings.botBattleBadge,
-      ),
-      findsOneWidget,
-    );
+    expect(_tag(AppStrings.botBattleBadge), findsOneWidget);
+    expect(_tag(AppStrings.botBattleJudgeTagSelf), findsOneWidget);
     expect(findText('vs 연습 봇'), findsOneWidget);
   });
 }

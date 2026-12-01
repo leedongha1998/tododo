@@ -15,6 +15,8 @@ import 'package:todododo/features/battle/data/battle.dart';
 import 'package:todododo/features/battle/data/battle_participant.dart';
 import 'package:todododo/features/battle/data/battle_repository.dart';
 import 'package:todododo/features/battle/data/battle_submission.dart';
+import 'package:todododo/features/battle/data/solo_challenge.dart';
+import 'package:todododo/features/battle/data/solo_setup.dart';
 import 'package:todododo/features/battle/data/criteria_check_result.dart';
 import 'package:todododo/features/battle/data/open_recruit_page.dart';
 import 'package:todododo/features/battle/data/player_card.dart';
@@ -101,6 +103,46 @@ class _FakeBattleRepository implements BattleRepository {
 
   @override
   Future<void> cancelBattle(String battleId) async {}
+
+  // 혼자 도전은 이 테스트의 사정권이 아니다. 내 대결 탭·상세가 부르더라도 빈 값으로 지나간다.
+  @override
+  Future<SoloSetup> fetchSoloSetup() async => const SoloSetup(
+        dailyLimit: 2,
+        dailyLeft: 2,
+        streak: 0,
+        startWindowSeconds: 300,
+        retryGraceSeconds: 300,
+        finishAttemptLimit: 2,
+      );
+
+  @override
+  Future<String> startSoloChallenge({required String checkId, required int durationMinutes}) async =>
+      'solo';
+
+  @override
+  Future<String> startSoloReplay({
+    required String sourceBattleId,
+    required int durationMinutes,
+  }) async =>
+      'solo';
+
+  @override
+  Future<int> settleMySoloChallenges() async => 0;
+
+  @override
+  Future<List<SoloChallenge>> fetchSoloChallenges(Iterable<String> battleIds) async => const [];
+
+  @override
+  Future<List<BattleSubmission>> fetchSubmissionsOf(Iterable<String> battleIds) async => const [];
+
+  @override
+  Future<SoloSubmitResult> submitSoloEvidence({
+    required String battleId,
+    required String objectPath,
+    required DateTime capturedAt,
+    required String kind,
+  }) async =>
+      SoloSubmitResult(kind: kind);
 
   @override
   Future<void> forfeitBattle(String battleId) async {}

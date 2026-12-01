@@ -19,6 +19,7 @@ class Battle {
     this.superiorityCriteria,
     this.criteriaVersion = 1,
     this.verdictReason,
+    this.isSolo = false,
   });
 
   final String id;
@@ -61,6 +62,10 @@ class Battle {
   /// 한쪽만 통과했으면 미달 쪽 사진의 사유다. 판정과 동시에 종결되므로 종결 뒤에만 값이 있다.
   final String? verdictReason;
 
+  /// 혼자 도전(bot-redefine). 상대·승자가 없고 `type`은 `speed`로 저장된다. 결과(지킴/못 지킴)는
+  /// `solo_challenges.result`가 말한다 — 화면은 이 값 하나로 혼자 도전 화면을 갈라 그린다.
+  final bool isSolo;
+
   bool get hasSuperiorityCriteria => (superiorityCriteria ?? const []).isNotEmpty;
 
   static List<String>? _criteriaOf(Object? value) {
@@ -94,5 +99,6 @@ class Battle {
         superiorityCriteria: _criteriaOf(map['superiority_criteria']),
         criteriaVersion: (map['criteria_version'] as int?) ?? 1,
         verdictReason: map['verdict_reason'] as String?,
+        isSolo: (map['is_solo'] as bool?) ?? false,
       );
 }

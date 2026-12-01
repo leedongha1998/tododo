@@ -274,6 +274,98 @@ class AppStrings {
   static const battleForfeitConfirm = '포기하면 패배로 끝나고 3점이 깎여요. 상대가 승리해요.';
   static const battleForfeitDone = '대결을 포기했습니다.';
   static const battleForfeitFailed = '포기에 실패했습니다. 다시 시도해주세요.';
+
+  // 혼자 도전(bot-redefine, 2026-12-01). 상대가 없다 — "대결"·"연습"·"봇"이라는 말을 쓰지 않고,
+  // 결과는 승/패가 아니라 "지킴/못 지킴"으로 말한다. 연속 지킴은 "N번"이고 "N일"이라 부르지 않는다
+  // (도전하지 않은 날이 기록을 끊지 않으므로 날짜로 읽히면 사실과 다르다 — spec R10).
+  // "5분"이 들어가는 문장은 숫자를 서버 값(get_solo_setup)에서 받아 끼운다(앱이 5를 들고 있지 않다).
+  static const soloEntryTitle = '혼자 도전';
+  static String soloEntryHint(int windowMinutes) =>
+      '할 일 하나를 걸고 $windowMinutes분 안에 시작해요. 마감은 내가 정하고, 끝은 AI가 확인해요.';
+  static const soloTag = '혼자 도전';
+  static String soloDailyLeft(int left, int limit) => '오늘 $left번 남았어요 (하루 $limit번)';
+  static String soloDailyNone(int limit) => '오늘 혼자 도전 $limit번을 다 썼어요. 자정이 지나면 다시 걸 수 있어요.';
+  static const soloStartTitle = '혼자 도전 걸기';
+  static const soloTitleLabel = '무엇을 할까요?';
+  static const soloTitleHint = '예: 설거지, 빨래 개기';
+  static const soloTitleRequired = '무엇을 할지 써 주세요.';
+  static const soloDeadlineLabel = '마감';
+  static const soloDeadlineHint = '시작을 누른 순간부터 흘러요';
+  static const soloConsentNeeded = 'AI가 마무리 사진을 확인하는 기능이라 동의가 필요해요.';
+  static const soloMakeCriteria = 'AI 기준 만들기';
+  static const soloStartWithCriteria = '이 기준으로 시작';
+  static String soloStartRuleWindow(int windowMinutes) =>
+      '시작하면 $windowMinutes분 안에 시작 사진을 내야 해요. 못 내면 바로 못 지킴이에요.';
+  static String soloStartRuleScore(int limit) =>
+      '지키면 +1점, 못 지키면 -1점이에요(사람과의 대결은 +3점). 하루 $limit번까지 걸 수 있어요.';
+  static const soloStartRuleMove = '할 곳이 멀면 출발하는 모습을 찍어도 돼요.';
+  static const soloReplayCriteriaNote = '기준을 바꾸려면 새로 걸어 주세요.';
+  static const soloStartNow = '지금 시작하기';
+  static String soloStartWindowCountdown(String time) => '시작 사진까지 $time';
+  static String soloStartAndFinishCountdown(String time) => '시작·마무리 모두 $time 안에';
+  static const soloStartPhotoGuide =
+      '시작했다는 사진을 찍어 주세요. 무엇을 찍든 괜찮아요(내용은 판정하지 않아요). '
+      '갈 곳이 멀면 운동화를 신은 발처럼 시작하는 모습을 찍으세요.';
+  static const soloShootStart = '시작 사진 찍기';
+  static const soloShootFinish = '마무리 사진 내기';
+  static const soloShootFinishNow = '바로 마무리 사진 내기';
+  static const soloShootAgain = '다시 찍기';
+  static const soloFinishNowHint = '금방 끝나는 일이면 마무리 사진 하나로 시작도 증명돼요.';
+  static String soloStartProvedAt(String time) => '시작 확인됨 · $time';
+  static const soloStartProvedByFinish = '마무리 사진으로 시작이 확인됐어요.';
+  static const soloStartSubmitting = '시작 사진을 보내고 있어요.';
+  static const soloFinishJudging = 'AI가 마무리 사진을 보고 있어요. 최대 40초쯤 걸려요.';
+  static const soloJudging = 'AI가 마무리 사진을 보고 있어요.';
+  static String soloJudgingDelayed(int graceMinutes) =>
+      '판정이 늦어지고 있어요. 결과가 나오면 여기에 보여요(알림도 가요). '
+      '판정이 늦어 마감이 빠듯해지면 마지막 사진을 낼 시간을 $graceMinutes분 더 드려요.';
+  static const soloRetryTitle = '기준을 통과하지 못했어요.';
+  static const soloRetryBody = '마감 전에 한 번 더 낼 수 있어요. 이번이 마지막이에요.';
+  static String soloRetryGraceBody(int graceMinutes) =>
+      '판정이 늦어져 마지막 사진을 낼 시간을 $graceMinutes분 더 드려요.';
+  static String soloRetryGraceCountdown(String time) => '마지막 사진까지 $time';
+  static const soloSettling = '결과를 정리하고 있어요.';
+  static const soloResultKept = '지켰어요';
+  static const soloResultMissed = '못 지켰어요';
+  static const soloResultVoided = '무효예요';
+  static const soloResultCancelled = '취소됐어요';
+  static const soloReasonKept = '마감 안에 AI 확인을 통과했어요.';
+  static String soloReasonNotStarted(int windowMinutes) => '$windowMinutes분 안에 시작 사진을 내지 않았어요.';
+  static const soloReasonBelowCriteria = '마무리 사진이 기준을 통과하지 못했어요.';
+  static const soloReasonDeadlinePassed = '마감까지 마무리 사진을 내지 않았어요.';
+  static const soloReasonForfeit = '포기했어요.';
+  static const soloReasonVoided = 'AI 판정이 끝내 실패했어요. 점수는 그대로이고 오늘 횟수는 돌아왔어요.';
+  static const soloLabelKept = '지킴';
+  static const soloLabelMissed = '못 지킴';
+  static const soloLabelVoided = '무효';
+  static String soloStreakChip(int n) => '연속 지킴 $n번';
+  static String soloStreakAtRisk(int n) => '지금 연속 지킴 $n번 · 못 지키면 0으로 돌아가요';
+  static const soloStreakFirst = '지키면 연속 지킴 1번이 돼요';
+  static String soloStreakAfterKept(int n) => '연속 지킴 $n번이 됐어요';
+  static const soloStreakReset = '연속 지킴이 0으로 돌아갔어요';
+  static const soloStreakUnchanged = '연속 지킴은 그대로예요';
+  static const soloStartPhotoLabel = '시작 사진';
+  static const soloFinishPhotoLabel = '마무리 사진';
+  static const soloJudgedByAi = 'AI가 판정했어요';
+  static const soloReplay = '다시 걸기';
+  static const soloForfeitConfirmTitle = '혼자 도전을 포기할까요?';
+  static String soloForfeitConfirm(int streak) => streak > 0
+      ? '포기하면 못 지킴으로 끝나요. 1점이 깎이고 연속 지킴 $streak번이 0이 돼요.'
+      : '포기하면 못 지킴으로 끝나요. 1점이 깎여요.';
+  static const soloAlreadySettled = '이미 결과가 정해져 포기할 수 없어요. 곧 결과가 보여요.';
+  static const soloErrorDailyLimit = '오늘 혼자 도전 횟수를 다 썼어요.';
+  static const soloErrorReplayInvalid = '이 기록은 다시 걸 수 없어요.';
+  static const soloErrorStartWindowClosed = '시간이 지나 시작 사진을 받을 수 없어요.';
+  static const soloErrorJudging = 'AI가 앞 사진을 보고 있어요. 결과가 나온 뒤에 다시 낼 수 있어요.';
+  static const soloErrorNoAttempts = '마무리 사진은 두 번까지 낼 수 있어요.';
+  static const soloErrorGracePassed = '더 드린 시간이 지나 사진을 받을 수 없어요.';
+  static const soloLoadSetupFailed = '혼자 도전을 준비하지 못했어요.';
+  static const soloStartFailed = '혼자 도전을 시작하지 못했어요. 다시 시도해주세요.';
+  static const soloLoadFailed = '혼자 도전을 불러오지 못했어요.';
+  static String soloDeadlineIn(String left) => '마감까지 $left';
+  static String soloDeadlineAt(String at, String left) => '$at까지 · $left 남음';
+  static const soloPhaseJudging = 'AI 확인 중';
+  static const soloPhaseRetry = '한 번 더 낼 수 있어요';
   static const battleLostByForfeit = '내가 기권해서 졌어요.';
   static const battleWonByForfeit = '상대가 기권해서 이겼어요.';
 

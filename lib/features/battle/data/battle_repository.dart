@@ -10,6 +10,8 @@ import 'criteria_check_result.dart';
 import 'jpeg_metadata.dart';
 import 'open_recruit_page.dart';
 import 'player_card.dart';
+import 'solo_challenge.dart';
+import 'solo_setup.dart';
 import 'submission_result.dart';
 
 class BattleRepository {
@@ -18,6 +20,7 @@ class BattleRepository {
   static const _evidenceBucket = 'battle_evidence';
   static const _signedUrlSeconds = 300;
   static const _submitFunctionName = 'submit-evidence';
+  static const _submitSoloFunctionName = 'submit-solo-evidence';
 
   final SupabaseClient _client;
 
@@ -119,6 +122,89 @@ class BattleRepository {
 
   Future<void> cancelBattle(String battleId) {
     return _client.rpc('cancel_battle', params: {'p_battle_id': battleId});
+  }
+
+  // ---------------------------------------------------------------------------
+  // 혼자 도전(bot-redefine). 판정·결과·연속 지킴은 서버가 정한다 — 여기는 호출만 옮긴다.
+  // ---------------------------------------------------------------------------
+
+  /// 사전 값(하루 상한·남은 횟수·연속 지킴·시작 창·유예). 숫자의 유일한 출처는 서버다.
+  Future<SoloSetup> fetchSoloSetup() async {
+    final row = await _client.rpc('get_solo_setup');
+    return SoloSetup.fromMap(Map<String, dynamic>.from(row as Map));
+  }
+
+  /// 새 도전: 확정한 기준 증서 + 마감(분). 마감과 시작 창은 서버가 이 호출 시각부터 잰다.
+  Future<String> startSoloChallenge({required String checkId, required int durationMinutes}) async {
+    final id = await _client.rpc(
+      'start_solo_challenge',
+      params: {'p_check_id': checkId, 'p_duration_minutes': durationMinutes},
+    );
+    return id as String;
+  }
+
+  /// 다시 걸기: 끝난 내 혼자 도전의 제목·기준을 서버가 그대로 복사한다(AI·캐시를 거치지 않는다).
+  Future<String> startSoloReplay({
+    required String sourceBattleId,
+    required int durationMinutes,
+  }) async {
+    final id = await _client.rpc(
+      'start_solo_replay',
+      params: {'p_source_battle_id': sourceBattleId, 'p_duration_minutes': durationMinutes},
+    );
+    return id as String;
+  }
+
+  /// 끝날 때가 된 내 혼자 도전을 서버가 지금 정산하게 한다. 인자 없는 멱등한 깨우기이고,
+  /// 이번에 끝난 수를 돌려준다(cron이 1분마다 같은 일을 한다 — 아는 시점만 당긴다).
+  Future<int> settleMySoloChallenges() async {
+    final settled = await _client.rpc('settle_my_solo_challenges');
+    return (settled as num).toInt();
+  }
+
+  /// 혼자 도전 보조 행. 본인 행만 내려온다(RLS).
+  Future<List<SoloChallenge>> fetchSoloChallenges(Iterable<String> battleIds) async {
+    final ids = battleIds.toSet().toList();
+    if (ids.isEmpty) return const [];
+    final rows = await _client.from('solo_challenges').select().inFilter('battle_id', ids);
+    return rows.map(SoloChallenge.fromMap).toList();
+  }
+
+  /// 여러 대결의 내 제출 행(목록 카드의 단계 줄용). 진행 중에는 내 것만 내려온다(RLS).
+  Future<List<BattleSubmission>> fetchSubmissionsOf(Iterable<String> battleIds) async {
+    final ids = battleIds.toSet().toList();
+    if (ids.isEmpty) return const [];
+    final rows = await _client.from('battle_submissions').select().inFilter('battle_id', ids);
+    return rows.map(BattleSubmission.fromMap).toList();
+  }
+
+  /// 혼자 도전 사진 접수(`start` 시작 사진 / `finish` 마무리 — 마무리는 같은 요청에서 AI 판정까지).
+  /// 거부는 [SubmissionException]의 코드로 온다.
+  Future<SoloSubmitResult> submitSoloEvidence({
+    required String battleId,
+    required String objectPath,
+    required DateTime capturedAt,
+    required String kind,
+  }) async {
+    try {
+      final response = await _client.functions.invoke(
+        _submitSoloFunctionName,
+        body: {
+          'battle_id': battleId,
+          'object_path': objectPath,
+          'captured_at': capturedAt.toUtc().toIso8601String(),
+          'kind': kind,
+        },
+      );
+      return SoloSubmitResult.fromMap(Map<String, dynamic>.from(response.data as Map));
+    } on FunctionException catch (error) {
+      final details = error.details;
+      if (details is Map) {
+        final code = details['error'];
+        if (code is String) return Future.error(SubmissionException(code));
+      }
+      return Future.error(const SubmissionException('SERVER_ERROR'));
+    }
   }
 
   // 진행 중인 대결만 돌려준다. 끝난 대결(finished/draw/voided)은 프로필 전적에서 본다 —

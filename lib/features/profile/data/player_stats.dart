@@ -8,6 +8,7 @@ class PlayerStats {
     required this.wins,
     required this.losses,
     required this.draws,
+    this.soloStreak = 0,
   });
 
   /// 시작 점수는 0점이고 하한도 0점이다(서버 제약).
@@ -15,6 +16,9 @@ class PlayerStats {
   final int wins;
   final int losses;
   final int draws;
+
+  /// 혼자 도전 연속 지킴(본인만 본다). 서버가 지킴마다 +1, 못 지킴이면 0으로 쓴다.
+  final int soloStreak;
 
   /// 아직 행이 없는 계정(백필 전)에 쓰는 기본값.
   static const empty = PlayerStats(score: 0, wins: 0, losses: 0, draws: 0);
@@ -26,5 +30,6 @@ class PlayerStats {
         wins: _intOf(map['wins']),
         losses: _intOf(map['losses']),
         draws: _intOf(map['draws']),
+        soloStreak: _intOf(map['solo_streak']),
       );
 }

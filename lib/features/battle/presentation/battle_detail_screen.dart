@@ -20,6 +20,7 @@ import 'battle_chips.dart';
 import 'evidence_section.dart';
 import 'judgment_section.dart';
 import 'player_card_view.dart';
+import 'solo_challenge_view.dart';
 import 'vs_intro.dart';
 
 class BattleDetailScreen extends ConsumerWidget {
@@ -66,6 +67,18 @@ class BattleDetailScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    // 혼자 도전이면 상대 카드·VS 인트로·판정 섹션이 없는 화면을 그린다(design §5.1). 종류를 읽지
+    // 못하면 아래 사람 대결 경로로 내려간다 — 그 경로가 같은 대결을 다시 읽고 오류를 보여 준다.
+    final isSolo = ref.watch(battleIsSoloProvider(battleId));
+    if (isSolo.value == true) return SoloChallengeView(battleId: battleId);
+    if (isSolo.isLoading && !isSolo.hasValue) {
+      return Scaffold(
+        appBar: AppBar(title: const KeepWordsText(AppStrings.battleMyBattles)),
+        body: const Center(child: AppLoader.medium()),
+      );
+    }
+    if (isSolo.hasError) debugPrint('battleIsSoloProvider error: ${isSolo.error}');
+
     final detailAsync = ref.watch(battleDetailProvider(battleId));
 
     return Scaffold(

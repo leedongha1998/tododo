@@ -134,8 +134,9 @@ void main() {
     );
 
     expect(find.byType(BattleDetailScreen), findsOneWidget);
-    // 띄우기 전에 열 수 있는지 서버에 한 번 물어본다.
-    expect(repository.fetchCount, 1);
+    // 띄우기 전에 열 수 있는지 서버에 한 번 물어보고, 열린 상세가 혼자 도전인지 한 번 더 읽는다
+    // (bot-redefine — BattleDetailScreen이 혼자 도전을 갈라 그린다).
+    expect(repository.fetchCount, 2);
   });
 
   testWidgets('탭한 알림이 없으면 상세를 열지 않는다', (tester) async {

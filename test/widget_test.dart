@@ -1070,12 +1070,16 @@ void main() {
           overrides: [
             ...notificationOverrides,
             battleDetailProvider('bv').overrideWith((ref) async => detail),
+            // 상세 화면은 먼저 혼자 도전인지 본다(bot-redefine). 이 테스트는 사람 대결이다.
+            battleIsSoloProvider('bv').overrideWith((ref) async => false),
             vsIntroSeenStoreProvider.overrideWithValue(store),
           ],
           child: MaterialApp(theme: AppTheme.light, home: const BattleDetailScreen(battleId: 'bv')),
         );
 
     await tester.pumpWidget(screen());
+    // 첫 프레임은 "혼자 도전인가"를 읽는 동안의 로딩이다(bot-redefine). 한 프레임 더 그린다.
+    await tester.pump();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 800));
 

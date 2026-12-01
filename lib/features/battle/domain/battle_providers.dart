@@ -42,6 +42,13 @@ final myRecruitsProvider = FutureProvider.autoDispose<List<Battle>>((ref) async 
   return ref.watch(battleRepositoryProvider).fetchMyRecruits();
 });
 
+/// 이 대결이 혼자 도전인지(상세 화면이 무엇을 그릴지 가른다). 알림·기록·내 대결 카드가 전부
+/// `BattleDetailScreen(battleId)`로 들어오므로 그 화면이 이 값으로 갈라 그린다(design §5.1).
+final battleIsSoloProvider = FutureProvider.autoDispose.family<bool, String>((ref, battleId) async {
+  final battle = await ref.watch(battleRepositoryProvider).fetchBattle(battleId);
+  return battle.isSolo;
+});
+
 /// 혼자 도전 사전 값(하루 남은 횟수·연속 지킴·시작 창·유예). 시작에 성공하면 무효화한다.
 final soloSetupProvider = FutureProvider.autoDispose<SoloSetup>((ref) {
   return ref.watch(battleRepositoryProvider).fetchSoloSetup();

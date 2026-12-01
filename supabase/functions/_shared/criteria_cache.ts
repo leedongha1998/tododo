@@ -208,7 +208,9 @@ export function parseCacheHit(row: unknown, expected: CacheHitExpectation): Cach
     throw new ValidationError('유사도가 임계값보다 낮습니다.');
   }
 
-  // 차단 행은 두 목록이 비어 있다(DB 제약도 그 모양이다). 통과 행만 모양을 강제한다.
+  // 차단 행의 목록은 여기서 쓰지 않는다(비운다) - p2부터 품질전만 불가 행에는 장면이 실려 있지만, 적중 응답은
+  // 이 값이 아니라 issue_cached_criteria_check가 돌려준 값(SQL이 캐시 행에서 복사)으로 만든다(battle-criteria).
+  // **hit.minCriteria로 응답을 만들면 품질전만 불가 갈래가 조용히 사라진다.** 통과 행만 모양을 강제한다.
   let minCriteria: string[] = [];
   let superiorityCriteria: string[] | null = null;
   if (raw.provable) {
@@ -263,10 +265,14 @@ export function limitCostOf(source: CriteriaSource): 0 | 1 {
 /// 캐시 적재 거름망의 금지어(proof-action design 4.4). **패턴은 이 자리 한 곳에만 둔다.**
 ///   - 얼굴: 증명 행동은 얼굴을 요구하지 않는다(spec D2).
 ///   - 시각·시간: 제목의 시각·시간은 기준에 넣지 않는다 - 마감이 지킨다(spec "시각·시간 조건이 든 제목").
+///   - 사람: 거울에 비친 모습·다른 사람처럼 얼굴 낱말 없이 사람을 요구하는 표현(spec "하지 말아야 할 것" ④⑤).
+///   - 숫자 없는 시각: 알람·잠금 화면·"시각"이라는 낱말.
+/// 알고 받아들이는 오탐: "시각적", "3분의 1" 같은 말도 걸린다(손해는 다음 사람의 AI 1회). 거울 자체(닦은 거울)는
+/// 걸지 않는다 - "거울에 비친"만 본다.
 const CACHE_FORBIDDEN_PATTERNS: RegExp[] = [
-  /얼굴|셀카|셀피|표정/,
+  /얼굴|셀카|셀피|표정|거울에 비친|본인의 모습|내 모습|자신의 모습|다른 사람|함께 있는 사람/,
   /\d+\s*(시간|시|분|초)/,
-  /시계|타이머|스톱워치/,
+  /시계|타이머|스톱워치|시각|알람|잠금\s*화면/,
 ];
 
 /// AI가 방금 만든 기준을 캐시에 **넣어도 되는가.** 지시(prompts.ts)가 이미 금지하지만 AI가 어길 수 있고,

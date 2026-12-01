@@ -3,6 +3,8 @@
 
 import { assertEquals, assertThrows } from 'https://deno.land/std@0.224.0/assert/mod.ts';
 import {
+  BLOCK_REASON_NO_SCENE,
+  BLOCK_REASON_QUALITY_ONLY,
   ValidationError,
   mapSuperiorityWinnerToParticipant,
   parseCheckResponse,
@@ -360,6 +362,65 @@ Deno.test('속도전 차단은 무엇이 실려 와도 목록을 비우고 찍�
   assertEquals(result.blockKind, 'no_scene');
   assertEquals(result.minCriteria, []);
   assertEquals(result.superiorityCriteria, null);
+});
+
+Deno.test('예시표의 품질전 두 제목: 금연은 찍을 장면 없음, 기상은 품질전만 불가', () => {
+  // 금연 하루(품질전): 하지 않는 것이 미션이라 장면이 없다 -> 목록이 빈 차단. 화면에 다른 유형 안내가 없다.
+  const quit = parseGenerationResponse({
+    provable: false,
+    block_reason: '하지 않은 일은 사진에 담을 수 없어요',
+    min_criteria: [],
+    superiority_criteria: null,
+  }, 'quality');
+  assertEquals(quit.blockKind, 'no_scene');
+  assertEquals(quit.minCriteria, []);
+
+  // 7시 40분 기상(품질전): 장면은 있고 우열 요소가 없다 -> 장면이 남는 차단. 화면에 다른 유형 안내가 붙는다.
+  const wake = parseGenerationResponse({
+    provable: false,
+    block_reason: '창문 장면으로는 더 잘 일어났는지 가를 수 없어요',
+    min_criteria: ['열려 있는 창문과 바깥 풍경이 보인다', '개어 놓은 이불이 보인다'],
+    superiority_criteria: null,
+  }, 'quality');
+  assertEquals(wake.blockKind, 'quality_only');
+  assertEquals(wake.minCriteria.length, 2);
+  assertEquals(wake.superiorityCriteria, null);
+
+  // 같은 두 제목의 속도전(혼자 도전 포함)은 통과 응답이면 그대로 통과다(품질전 차단이 번지지 않는다).
+  const wakeSpeed = parseGenerationResponse({
+    provable: true,
+    min_criteria: ['열려 있는 창문과 바깥 풍경이 보인다'],
+    superiority_criteria: null,
+  }, 'speed');
+  assertEquals(wakeSpeed.blockKind, null);
+});
+
+Deno.test('생성 차단 사유에 대결·도전·속도전·품질전이 들어 있으면 갈래의 공통 문장으로 바꾼다', () => {
+  const noScene = parseGenerationResponse({
+    provable: false,
+    block_reason: '금연은 대결로 증명할 장면이 없어요',
+    min_criteria: [],
+  }, 'speed');
+  assertEquals(noScene.blockReason, BLOCK_REASON_NO_SCENE);
+
+  const qualityOnly = parseGenerationResponse({
+    provable: false,
+    block_reason: '기상은 품질전으로 우열을 가를 수 없어요',
+    min_criteria: ['열려 있는 창문이 보인다'],
+    superiority_criteria: null,
+  }, 'quality');
+  assertEquals(qualityOnly.blockReason, BLOCK_REASON_QUALITY_ONLY);
+
+  // 금지어가 없으면 AI의 한 줄을 그대로 쓴다.
+  assertEquals(
+    parseGenerationResponse({ provable: false, block_reason: '하지 않은 일은 찍을 장면이 없어요', min_criteria: [] }, 'speed')
+      .blockReason,
+    '하지 않은 일은 찍을 장면이 없어요',
+  );
+  // 혼자 도전 화면에 "대결"이 뜨지 않는다 - 공통 문장 둘에도 금지어가 없다.
+  for (const sentence of [BLOCK_REASON_NO_SCENE, BLOCK_REASON_QUALITY_ONLY]) {
+    assertEquals(/대결|도전|속도전|품질전/.test(sentence), false);
+  }
 });
 
 Deno.test('검사 응답은 provable과 사유만 본다', () => {

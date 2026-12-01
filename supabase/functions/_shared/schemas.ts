@@ -167,6 +167,22 @@ export interface GenerationResult {
   blockKind: GenerationBlockKind | null;
 }
 
+/// 차단 사유의 공통 문장. **SQL issue_cached_criteria_check의 적중 고정 문장과 같은 두 문장이다**
+/// (20261201130000_proof_action_cached_block_reason.sql) - 한쪽만 바꾸면 적중/미적중의 문구가 갈린다.
+export const BLOCK_REASON_NO_SCENE = '할 일을 했다는 걸 보여 줄 장면을 찾지 못했어요.';
+export const BLOCK_REASON_QUALITY_ONLY = '장면의 차이로는 누가 더 잘했는지 가를 수 없어요.';
+
+/// 생성 차단 사유에 쓰면 안 되는 말. 혼자 도전과 사람 속도전이 같은 캐시를 쓰므로 사유가 양쪽에 맞아야 하고,
+/// 혼자 도전 화면에는 "대결"이 보이면 안 된다(spec 고지·문구 수용 기준). 지시가 막지만 AI가 어길 수 있다.
+const BLOCK_REASON_FORBIDDEN = /대결|도전|속도전|품질전/;
+
+/// 금지어가 든 생성 차단 사유를 갈래의 공통 문장으로 바꾼다. 실패로 돌리지 않는다 - temperature 0이라 같은 제목이면
+/// 같은 사유가 반복돼 그 제목이 영구히 "AI 실패"가 되고, 공통 문장은 제목과 무관하게 참이다.
+function sanitizeGenerationBlockReason(reason: string, kind: GenerationBlockKind): string {
+  if (!BLOCK_REASON_FORBIDDEN.test(reason)) return reason;
+  return kind === 'quality_only' ? BLOCK_REASON_QUALITY_ONLY : BLOCK_REASON_NO_SCENE;
+}
+
 function isEmptyOrMissing(value: unknown): boolean {
   return value === undefined || value === null || (Array.isArray(value) && value.length === 0);
 }
@@ -201,7 +217,13 @@ export function parseGenerationResponse(value: unknown, type: BattleType): Gener
         // 장면이 없다면서 우열 기준을 냈다 - 자기모순. 아래 quality_only의 같은 검사와 짝이다.
         throw new ValidationError('차단 응답에 우열 기준이 들어 있습니다.');
       }
-      return { provable: false, blockReason, minCriteria: [], superiorityCriteria: null, blockKind: 'no_scene' };
+      return {
+        provable: false,
+        blockReason: sanitizeGenerationBlockReason(blockReason, 'no_scene'),
+        minCriteria: [],
+        superiorityCriteria: null,
+        blockKind: 'no_scene',
+      };
     }
 
     // 품질전만 불가: 장면(최소 기준)은 있고 우열 요소가 없다. 우열 기준을 냈다면 자기모순이라 AI 실패로 본다
@@ -211,7 +233,13 @@ export function parseGenerationResponse(value: unknown, type: BattleType): Gener
       throw new ValidationError('우열 요소가 없다는 차단 응답에 우열 기준이 들어 있습니다.');
     }
     const minCriteria = validateCriteriaList(raw.min_criteria, '최소 기준');
-    return { provable: false, blockReason, minCriteria, superiorityCriteria: null, blockKind: 'quality_only' };
+    return {
+      provable: false,
+      blockReason: sanitizeGenerationBlockReason(blockReason, 'quality_only'),
+      minCriteria,
+      superiorityCriteria: null,
+      blockKind: 'quality_only',
+    };
   }
 
   const minCriteria = validateCriteriaList(raw.min_criteria, '최소 기준');

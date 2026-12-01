@@ -276,6 +276,26 @@ Deno.test('얼굴·시각·시간·시계를 요구하는 AI 원본은 캐시에
   assertEquals(isCacheableGeneration(generation(['스톱워치가 보인다'])), false);
 });
 
+Deno.test('숫자 없는 시각과 사람을 요구하는 표현도 캐시에 넣지 않는다(리뷰 제안 2)', () => {
+  assertEquals(isCacheableGeneration(generation(['알람 앱에 표시된 기상 시각이 보인다'])), false);
+  assertEquals(isCacheableGeneration(generation(['휴대폰 잠금 화면이 보인다'])), false);
+  assertEquals(isCacheableGeneration(generation(['울리고 있는 알람이 보인다'])), false);
+  assertEquals(isCacheableGeneration(generation(['거울에 비친 내 모습이 보인다'])), false);
+  assertEquals(isCacheableGeneration(generation(['함께 있는 사람이 보인다'])), false);
+  assertEquals(isCacheableGeneration(generation(['다른 사람과 마주 앉은 식탁'])), false);
+});
+
+Deno.test('거름망 오탐: 알고 받아들이는 것과 걸리지 않아야 하는 것', () => {
+  // 알고 받아들이는 오탐 - 금지를 요구하지 않는데 걸린다(손해는 다음 사람의 AI 1회).
+  assertEquals(isCacheableGeneration(generation(['책상이 시각적으로 정돈돼 보인다'])), false);
+  assertEquals(isCacheableGeneration(generation(['빨래가 3분의 1 이상 개어져 있다'])), false);
+  // 걸리면 안 되는 흔한 장면 - 거울 자체, 사람 없는 장면, 숫자가 시간 단위가 아닌 문장.
+  assertEquals(isCacheableGeneration(generation(['물때 없이 닦인 욕실 거울이 보인다'])), true);
+  assertEquals(isCacheableGeneration(generation(['운동화를 신은 발이 실외 바닥에 보인다'])), true);
+  assertEquals(isCacheableGeneration(generation(['접시 3개가 건조대에 놓여 있다'])), true);
+  assertEquals(isCacheableGeneration(generation(['바닥에 깐 매트와 그 위에 앉은 무릎이 보인다'])), true);
+});
+
 Deno.test('우열 기준에만 금지어가 있어도 캐시에 넣지 않는다', () => {
   assertEquals(
     isCacheableGeneration(generation(['펼친 책의 본문이 보인다'], ['읽은 시간이 10분 더 길다'])),

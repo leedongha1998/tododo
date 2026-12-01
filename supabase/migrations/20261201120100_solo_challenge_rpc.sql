@@ -3,6 +3,9 @@
 -- 근거: docs/specs/bot-redefine/design.md §3·§4·§9.3 M2, spec.md(2026-12-01 확정판).
 --
 -- ** 되돌릴 수 없다(함수 교체). ** 적용 전에 M1(20261201120000)이 들어가 있어야 한다.
+-- ** 이 파일보다 먼저 Edge submit-evidence(E0 판)를 배포한다 ** - 옛 판(2차 B 시대)은 p_self_verdict를
+-- 언제나 보내므로, 아래에서 5인자 accept_submission이 사라지는 순간 사람 대결 제출이 끊긴다.
+-- ** 커밋 전에 supabase/tests/dry_run_solo_migrations.sh로 한 트랜잭션 드라이런을 먼저 돌린다 ** (plan.md).
 -- ** 이 파일 바로 뒤에 Edge submit-solo-evidence를 배포한다 ** - 그 전에는 혼자 도전을 시작할 수는
 -- 있어도 사진을 낼 수 없다(design §9.3 "M1 -> M2 -> E1은 한 작업 세션에서").
 --
@@ -1816,14 +1819,16 @@ security definer set search_path = public
 as $$
 declare
   v_user uuid := auth.uid();
-  v_limit integer := public.solo_daily_limit();
+  v_limit integer;
   v_used integer;
   v_streak integer;
 begin
+  -- 가드가 첫 문장이다(가드 앞에 다른 함수 호출을 두지 않는다 - design §4.1).
   if auth.uid() is null then
     raise exception '로그인이 필요합니다.';
   end if;
 
+  v_limit := public.solo_daily_limit();
   v_used := public.solo_daily_used(v_user);
   select solo_streak into v_streak from public.player_stats where user_id = v_user;
 

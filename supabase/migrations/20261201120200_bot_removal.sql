@@ -40,11 +40,12 @@ declare
   v_checks integer;
   v_battles_deleted integer;
 begin
-  -- 봇전 = is_bot. battles_bot_opponent_check가 is_bot = (opponent_id = 봇)을 강제하므로 둘은 같은 집합이다.
-  -- 상태와 무관하게 전부(진행 중이던 판은 M2가 이미 cancelled로 닫았다).
+  -- 봇전 = is_bot 하나로 고른다(상태와 무관하게 전부 - 진행 중이던 판은 M2가 이미 cancelled로 닫았다).
+  -- opponent_id = 봇이면서 is_bot이 아닌 행은 여기서 고르지 않는다 - battles_bot_opponent_check가 막아 생길
+  -- 수 없지만, 생겼다면 아래 손상 검사가 잡아 ** 조용히 지우지 않고 멈춘다 ** (리뷰 제안 4).
   select coalesce(array_agg(id), '{}') into v_ids
   from public.battles
-  where is_bot or opponent_id = v_bot;
+  where is_bot;
 
   v_battles := coalesce(array_length(v_ids, 1), 0);
 
@@ -176,3 +177,16 @@ comment on column public.battles.status is
   'cancelled. disputed는 유료 재심용 개념으로만 남고 MVP의 어떤 함수도 이 값을 쓰지 않는다. '
   '혼자 도전(is_solo)은 pending을 거치지 않고 active로 시작하며 judging에 들어가지 않는다 '
   '(active -> finished | voided | cancelled, 마무리 사진의 AI 판정은 active 안에서 돈다).';
+
+-- ---------------------------------------------------------------------------
+-- 남은 봇 흔적 — 지운 테이블을 가리키던 주석 (리뷰 제안 5)
+-- ---------------------------------------------------------------------------
+-- 20261124140000_nickname.sql이 이 테이블 주석에서 "bot_battle_topics와 같은 모양"이라고 했는데 그 테이블은
+-- 위에서 사라졌다. 표 내용은 바꾸지 않으므로 assert_nickname_pool_valid()를 부를 필요가 없다(주석만).
+-- 예약어 '연습봇'은 사칭 방지로 남긴다 - 근거 문장 정리는 별명 표를 바꾸는 다음 마이그레이션 몫이다(plan.md).
+comment on table public.nickname_words is
+  '무작위 기본 별명(형용사 + 공백 + 명사)의 단어표. 운영자가 마이그레이션으로만 넣는다. '
+  '** 운영 규칙: 이 테이블이나 nickname_blocked_terms를 바꾸는 마이그레이션은 마지막 줄에 '
+  'select public.assert_nickname_pool_valid(); 를 둔다 ** - 새 금칙어가 기본 별명 조합과 겹치면 '
+  '그 마이그레이션이 적용 시점에 실패하게 해, 가입(handle_new_user) 시점에 실패하지 않게 한다. '
+  'RLS 켜고 정책 0개 + revoke all - 앱에 내려보내지 않는다.';

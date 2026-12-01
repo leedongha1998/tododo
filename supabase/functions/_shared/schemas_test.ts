@@ -11,6 +11,7 @@ import {
   parseJudgeDisputeRequest,
   parseMinCriteriaVerdictResponse,
   parseSubmitEvidenceRequest,
+  parseSubmitSoloEvidenceRequest,
   parseSuperiorityVerdictResponse,
   validateCriteriaList,
 } from './schemas.ts';
@@ -79,6 +80,41 @@ Deno.test('증거 제출 요청은 자기 판정 값을 받지 않는다 (bot-re
     userId,
   );
   assertEquals(Object.keys(request).sort(), ['battleId', 'capturedAt', 'objectPath']);
+});
+
+Deno.test('혼자 도전 사진 요청은 증거 규칙 그대로에 종류(start/finish)만 더 받는다', () => {
+  const base = {
+    battle_id: battleId,
+    object_path: `${battleId}/${userId}/photo.jpg`,
+    captured_at: '2026-12-01T03:04:05.000Z',
+  };
+  assertEquals(parseSubmitSoloEvidenceRequest({ ...base, kind: 'start' }, userId).kind, 'start');
+  assertEquals(parseSubmitSoloEvidenceRequest({ ...base, kind: 'finish' }, userId).kind, 'finish');
+  assertEquals(parseSubmitSoloEvidenceRequest({ ...base, kind: 'finish' }, userId).objectPath, base.object_path);
+
+  // 종류가 없거나 모르는 값이면 거부한다.
+  assertThrows(() => parseSubmitSoloEvidenceRequest(base, userId), ValidationError);
+  assertThrows(() => parseSubmitSoloEvidenceRequest({ ...base, kind: 'middle' }, userId), ValidationError);
+  assertThrows(() => parseSubmitSoloEvidenceRequest({ ...base, kind: 1 }, userId), ValidationError);
+
+  // 시작 사진에도 증거 규칙의 예외가 없다: 남의 폴더·촬영 시각 없음은 종류와 무관하게 거부한다.
+  const otherUser = '99999999-7777-8888-9999-000000000000';
+  assertThrows(
+    () =>
+      parseSubmitSoloEvidenceRequest(
+        { ...base, object_path: `${battleId}/${otherUser}/p.jpg`, kind: 'start' },
+        userId,
+      ),
+    ValidationError,
+  );
+  assertThrows(
+    () => parseSubmitSoloEvidenceRequest({ ...base, captured_at: '', kind: 'start' }, userId),
+    ValidationError,
+  );
+  assertThrows(
+    () => parseSubmitSoloEvidenceRequest({ ...base, captured_at: null, kind: 'finish' }, userId),
+    ValidationError,
+  );
 });
 
 Deno.test('최소 기준 판정 응답은 합격 여부와 60자 이내 사유를 요구한다', () => {

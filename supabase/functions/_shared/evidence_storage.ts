@@ -1,4 +1,4 @@
-// 증거 사진 버킷을 service 롤로 다루는 판단들(submit-evidence·delete-account 공용).
+// 증거 사진 버킷을 service 롤로 다루는 판단들(submit-evidence·submit-solo-evidence·delete-account 공용).
 //
 // 앱 사용자는 증거 사진을 지울 수 없다(20261124130000). 그래서 남은 삭제는 전부 여기를 지나고,
 // 여기서 지키는 규칙 두 가지가 2026-11-24 보안 점검의 높음 1·2를 막는다.
@@ -19,7 +19,7 @@ export interface EvidenceStore {
   listNames(folder: string, search?: string): Promise<string[] | null>;
   /// 지우기. 성공하면 true.
   remove(paths: string[]): Promise<boolean>;
-  /// 이 경로를 가리키는 제출 행이 있는가. 알 수 없으면 null.
+  /// 이 경로를 가리키는 제출 행(또는 혼자 도전의 시작 사진)이 있는가. 알 수 없으면 null.
   isReferenced(path: string): Promise<boolean | null>;
 }
 
@@ -107,7 +107,20 @@ export function supabaseEvidenceStore(client: SupabaseClient): EvidenceStore {
         console.error(`증거 사진 참조 확인 실패: ${error?.message ?? '내용 없음'}`);
         return null;
       }
-      return data.length > 0;
+      if (data.length > 0) return true;
+
+      // 혼자 도전의 시작 사진도 참조다(bot-redefine). 거부된 마무리 요청에 시작 사진 경로를 넣어
+      // 서버가 그 사진을 대신 지우게 하는 길을 막는다 — 시작 증명의 근거가 사라진다.
+      const { data: starts, error: startError } = await client
+        .from('solo_challenges')
+        .select('battle_id')
+        .eq('start_photo_path', path)
+        .limit(1);
+      if (startError || !starts) {
+        console.error(`시작 사진 참조 확인 실패: ${startError?.message ?? '내용 없음'}`);
+        return null;
+      }
+      return starts.length > 0;
     },
   };
 }

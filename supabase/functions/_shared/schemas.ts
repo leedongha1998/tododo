@@ -243,6 +243,30 @@ export function parseSubmitEvidenceRequest(body: unknown, userId: string): Submi
   return { battleId, objectPath, capturedAt };
 }
 
+/// 혼자 도전 사진의 종류(bot-redefine). start = 시작 증명(내용을 판정하지 않는다, AI 0회),
+/// finish = 마무리(그 자리에서 AI가 최소 기준을 판정한다).
+export const SOLO_EVIDENCE_KINDS = ['start', 'finish'] as const;
+export type SoloEvidenceKind = (typeof SOLO_EVIDENCE_KINDS)[number];
+
+export interface SubmitSoloEvidenceRequest extends SubmitEvidenceRequest {
+  kind: SoloEvidenceKind;
+}
+
+/// 혼자 도전 사진 접수 요청 검증. 경로·대결 id·촬영 시각은 증거 제출과 **같은 규칙**(본인 폴더,
+/// uuid, 날짜 문자열)이고 `kind`만 더 받는다 - 시작 사진에도 증거 규칙의 예외가 없다.
+export function parseSubmitSoloEvidenceRequest(
+  body: unknown,
+  userId: string,
+): SubmitSoloEvidenceRequest {
+  const base = parseSubmitEvidenceRequest(body, userId);
+  const raw = body as Record<string, unknown>;
+  const kind = typeof raw.kind === 'string' ? raw.kind.trim() : '';
+  if (!(SOLO_EVIDENCE_KINDS as readonly string[]).includes(kind)) {
+    throw new ValidationError('kind가 올바르지 않습니다.');
+  }
+  return { ...base, kind: kind as SoloEvidenceKind };
+}
+
 /// ③ 최소 기준 판정 응답 스키마(사진 한 장).
 ///
 /// 속도전 제출 즉시 판정에 쓰던 스키마를 그대로 쓴다 - 두 유형의 불복 재판정이 똑같은 질문

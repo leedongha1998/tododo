@@ -99,3 +99,12 @@ Deno.test('탈퇴: 목록·삭제 실패는 센다', async () => {
     1,
   );
 });
+
+Deno.test('혼자 도전의 시작 사진 경로는 참조로 친다 — 거부된 마무리 요청이 그 사진을 지우지 못한다', async () => {
+  // 실제 구현(supabaseEvidenceStore.isReferenced)은 battle_submissions와 solo_challenges.start_photo_path를
+  // 함께 본다. 여기서는 그 결과(참조됨)가 삭제를 막는다는 규칙을 고정한다.
+  const startPhoto = 'b/u/start.jpg';
+  const { store, removed } = fakeStore({ folders: { 'b/u': ['start.jpg'] }, referenced: [startPhoto] });
+  assertEquals(await removeIfUnreferenced(store, startPhoto), 'kept');
+  assertEquals(removed, []);
+});

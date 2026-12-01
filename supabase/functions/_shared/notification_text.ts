@@ -63,23 +63,26 @@ function scorePhrase(delta: unknown): string {
 }
 
 function finishedText(payload: NotificationPayload): NotificationText {
-  const outcome = textOf(payload.outcome);
   const delta = payload.score_delta;
   const score = scorePhrase(delta);
+
+  // 혼자 도전(bot-redefine, 2026-12-01 오너 확정): 같은 kind를 문구만 갈라 보낸다. 승/패가 아니라
+  // 지킴/못 지킴으로 말하고, 못 지킴의 사유는 담지 않는다(점수 조각은 같은 규칙). 앱 알림함 줄
+  // (notification_line.dart)이 같은 키로 같은 사실을 읽는다.
+  if (payload.is_solo === true) {
+    const kept = textOf(payload.solo_result) === 'kept';
+    return { title: kept ? '지켰어요!' : '못 지켰어요', body: `${quoted(payload.title)} · ${score}` };
+  }
+
+  const outcome = textOf(payload.outcome);
 
   const title = outcome === 'win' ? '이겼어요!' : outcome === 'draw' ? '무승부예요' : '졌어요';
 
   // "완료한 패배"는 속도전에서 기준을 통과하고도 늦은 경우다. 점수가 실제로 덜 깎였을 때만
   // 그렇게 말한다 - 하한에 걸려 변화가 0이면 "감점이 줄었다"가 사실과 어긋난다.
-  //
-  // **연습 대결(봇전)에서는 붙이지 않는다**: 봇전은 완료한 패배와 미착수가 둘 다 -1이라
-  // 줄어든 것이 없다(bot-battle 오너 결정 5). `is_bot`은 종결 알림 payload에만 들어오고,
-  // 그 키가 없는 옛 행·사람 대결 행은 `!== true`로 같은 식에 걸린다.
+  // (봇전의 is_bot 갈래는 bot-redefine에서 봇과 함께 걷어냈다 — 그 원장 행도 M3가 지운다.)
   const softened =
-    outcome === 'completed_loss' &&
-    typeof delta === 'number' &&
-    delta < 0 &&
-    payload.is_bot !== true
+    outcome === 'completed_loss' && typeof delta === 'number' && delta < 0
       ? ' · 기준을 통과해서 감점이 줄었어요.'
       : '';
 

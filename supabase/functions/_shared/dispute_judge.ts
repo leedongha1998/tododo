@@ -48,6 +48,8 @@ export type DisputeJudgeResult =
   | 'draw'
   /// 판정은 기록됐지만 아직 끝나지 않았다(남은 재판정이 더 있다).
   | 'judging'
+  /// 혼자 도전: 판정은 기록됐지만 아직 끝나지 않았다(미달 뒤 마감 전 재도전 가능 — bot-redefine).
+  | 'active'
   /// 이번 시도는 실패했고 다음 시도가 예약됐다.
   | 'retry_scheduled'
   /// 시도를 모두 써서 대결이 무효가 됐다.

@@ -71,33 +71,39 @@ Deno.test('N2 종결: 완료한 패배는 감점이 실제로 줄었을 때만 �
   );
 });
 
-Deno.test('N2 종결: 연습 대결(봇전)은 완료한 패배에 감면 꼬리를 붙이지 않는다', () => {
-  // 봇전은 완료한 패배와 미착수가 둘 다 -1이라 "감점이 줄었다"가 거짓이다.
+Deno.test('N2 종결: 혼자 도전은 지켰어요/못 지켰어요로 갈린다 (같은 kind)', () => {
   assertEquals(
     notificationText(
       'finished',
-      { title: '설거지하기', outcome: 'completed_loss', score_delta: -1, is_bot: true },
-      now,
-    )?.body,
-    '「설거지하기」 · -1점',
-  );
-  // 같은 payload에 is_bot=false(사람 대결)면 그대로 붙는다. 키가 없는 옛 행도 같다.
-  assertEquals(
-    notificationText(
-      'finished',
-      { title: '방 청소', outcome: 'completed_loss', score_delta: -1, is_bot: false },
-      now,
-    )?.body,
-    '「방 청소」 · -1점 · 기준을 통과해서 감점이 줄었어요.',
-  );
-  // 봇전 승리는 꼬리가 애초에 없으므로 사람 대결과 같은 문장이다.
-  assertEquals(
-    notificationText(
-      'finished',
-      { title: '설거지하기', outcome: 'win', score_delta: 1, is_bot: true },
+      { title: '설거지', battle_type: 'speed', is_solo: true, solo_result: 'kept', score_delta: 1 },
       now,
     ),
-    { title: '이겼어요!', body: '「설거지하기」 · +1점' },
+    { title: '지켰어요!', body: '「설거지」 · +1점' },
+  );
+  // 못 지킴의 사유(기준 미달·마감 지남·시작하지 않음)는 담지 않는다. 점수 조각은 같은 규칙이다.
+  for (const result of ['below_criteria', 'deadline_passed', 'not_started']) {
+    assertEquals(
+      notificationText(
+        'finished',
+        { title: '설거지', battle_type: 'speed', is_solo: true, solo_result: result, score_delta: -1 },
+        now,
+      ),
+      { title: '못 지켰어요', body: '「설거지」 · -1점' },
+    );
+  }
+  // 하한 0에 걸리면 하한 문장.
+  assertEquals(
+    notificationText(
+      'finished',
+      { title: '설거지', is_solo: true, solo_result: 'below_criteria', score_delta: 0 },
+      now,
+    )?.body,
+    '「설거지」 · 점수 변화 없음 · 점수는 0점 아래로 내려가지 않아요',
+  );
+  // is_solo가 없는 행(사람 대결)은 그대로 승/패 문장이고 감면 꼬리도 그대로 붙는다.
+  assertEquals(
+    notificationText('finished', { title: '방 청소', outcome: 'completed_loss', score_delta: -1 }, now),
+    { title: '졌어요', body: '「방 청소」 · -1점 · 기준을 통과해서 감점이 줄었어요.' },
   );
 });
 

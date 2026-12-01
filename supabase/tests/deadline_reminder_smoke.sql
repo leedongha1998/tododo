@@ -3,7 +3,10 @@
 -- 로컬에 Docker가 없어 원격 DB에 직접 돌린다:
 --   supabase db query --linked -f supabase/tests/deadline_reminder_smoke.sql
 --
--- 임시 사용자 A·B(사람 대결 쌍), C(상대 없는 모집), U(봇전)를 만들고 대결을 직접 넣어 부른다.
+-- 임시 사용자 A·B(사람 대결 쌍), C(상대 없는 모집)를 만들고 대결을 직접 넣어 부른다.
+--
+-- 2026-12-01(bot-redefine): 봇전 케이스(bb1~bb6)와 봇 관련 키를 지웠다 - 봇이 사라졌다. 혼자 도전의
+-- 마감 임박 대상은 solo_challenge_flow_smoke.sql의 reminder_counts가 본다.
 -- 마지막에 일부러 예외를 던져 트랜잭션 전체를 롤백한다. 결과:
 --   SMOKE RESULT ok=t                       -> 통과(Postgres는 boolean을 t로 찍는다)
 --   SMOKE RESULT ok=f FAILURES: ...         -> 어긋난 항목(기대값/실제값)
@@ -13,7 +16,7 @@
 --
 -- ** 호출과 읽기를 한 statement에 두지 않는다. ** enqueue_deadline_reminders()·claim_notifications()는
 -- 변수로 먼저 받고, 원장은 다음 statement에서 읽는다. 한 jsonb_build_object 안에서 함께 하면 읽기가
--- statement 시작 스냅샷을 봐서 호출 전 값을 읽는다(봇전 스모크에서 실제로 났다).
+-- statement 시작 스냅샷을 봐서 호출 전 값을 읽는다(옛 봇전 스모크에서 실제로 났다).
 --
 -- 두 함수는 전역을 훑는다. 원격에 다른 사용자의 진행 중 대결이 있으면 첫 실행 반환값이 이 스모크의
 -- 대상 수보다 클 수 있으므로 "이상"으로 본다. 두 번째 실행은 정확히 0이어야 한다(now()가 고정이라
@@ -24,8 +27,6 @@
 --   제외     pending(마감 null)·judging·finished·마감 경과 X
 --   문턱     min(6시간, 기간의 절반): 3일 대결 6h1m 남음 X / 5h59m 남음 O,
 --            60분 대결 31분 남음 X / 30분 남음 O(경계 포함) / 29분 남음 O
---   봇전     사용자 O, 봇은 수신자가 아님, t_bot이 앞이든 마감 직전이든 이미 지났든 결과가 같음,
---            문턱 밖이면 t_bot이 문턱 안에 있어도 X, 사용자가 냈으면 X
 --   한 번만  두 번째 실행 0행
 --   모양     kind·dedup_key·payload 키 셋(title·battle_type·deadline_at)
 --   폐기     쌓인 뒤 마감이 지나거나 active가 아니게 되면 claim_notifications가 dropped,
@@ -34,11 +35,9 @@
 --   권한     anon·authenticated 실행 불가, service_role 실행 가능
 do $$
 declare
-  v_bot uuid := public.bot_user_id();
   v_a uuid := gen_random_uuid();
   v_b uuid := gen_random_uuid();
   v_c uuid := gen_random_uuid();
-  v_u uuid := gen_random_uuid();
 
   v_q1 uuid := gen_random_uuid();   -- 품질전 3h 남음: A 미제출 O, B 제출 X
   v_s1 uuid := gen_random_uuid();   -- 속도전 3h 남음: A 제출 X, B 미제출 O
@@ -51,12 +50,6 @@ declare
   v_h1 uuid := gen_random_uuid();   -- 60분 대결 31분 남음: X
   v_h2 uuid := gen_random_uuid();   -- 60분 대결 30분 남음: O(경계)
   v_h3 uuid := gen_random_uuid();   -- 60분 대결 29분 남음: O
-  v_bb1 uuid := gen_random_uuid();  -- 봇전 10분, 4분 남음, t_bot 30초 뒤
-  v_bb2 uuid := gen_random_uuid();  -- 봇전 10분, 4분 남음, t_bot 마감 1초 전
-  v_bb3 uuid := gen_random_uuid();  -- 봇전 10분, 6분 남음, t_bot 1분 뒤(문턱 안): X
-  v_bb4 uuid := gen_random_uuid();  -- 봇전 10분, 6분 남음, t_bot 마감 1초 전: X
-  v_bb5 uuid := gen_random_uuid();  -- 봇전 10분, 4분 남음, 사용자가 이미 냄: X
-  v_bb6 uuid := gen_random_uuid();  -- 봇전 10분, 4분 남음, t_bot 30초 전(정산 전 어긋남 구간)
 
   v_ours uuid[];
   v_first integer;
@@ -81,12 +74,10 @@ begin
   from (values
     (v_a, 'deadline-smoke-a@example.invalid', '임박A'),
     (v_b, 'deadline-smoke-b@example.invalid', '임박B'),
-    (v_c, 'deadline-smoke-c@example.invalid', '임박C'),
-    (v_u, 'deadline-smoke-u@example.invalid', '임박U')
+    (v_c, 'deadline-smoke-c@example.invalid', '임박C')
   ) as u(id, email, name);
 
-  v_ours := array[v_q1, v_s1, v_p1, v_j1, v_f1, v_e1, v_l1, v_l2, v_h1, v_h2, v_h3,
-                  v_bb1, v_bb2, v_bb3, v_bb4, v_bb5, v_bb6];
+  v_ours := array[v_q1, v_s1, v_p1, v_j1, v_f1, v_e1, v_l1, v_l2, v_h1, v_h2, v_h3];
 
   -- 발송 폐기 검증(뒤)에 쓸 기기 토큰. 토큰이 없으면 claim이 "받을 기기 없음"으로 전부 dropped로
   -- 내려 마감 경과 폐기 조건을 가릴 수 없다.
@@ -98,7 +89,7 @@ begin
   insert into public.battles (
     id, type, status, title, creator_id, opponent_id, duration_minutes,
     min_criteria, superiority_criteria, started_at, deadline_at,
-    judging_opened_at, judge_deadline_at, winner_id, is_bot, bot_judge
+    judging_opened_at, judge_deadline_at, winner_id
   )
   select
     v.id, v.type, v.status, v.title, v.creator, v.opponent, v.mins,
@@ -108,53 +99,32 @@ begin
     case when v.left_ is not null then now() + v.left_ end,
     case when v.status = 'judging' then now() end,
     case when v.status = 'judging' then now() + v.left_ + interval '24 hours' end,
-    case when v.status = 'finished' then v.creator end,
-    v.is_bot,
-    -- 봇전 행에는 판정자가 짝으로 붙어야 한다(battles_bot_judge_pair_check). 이 스모크는 알림만
-    -- 보므로 어느 쪽이든 된다 - AI를 부르지 않는 'self'를 쓴다.
-    case when v.is_bot then 'self' end
+    case when v.status = 'finished' then v.creator end
   from (values
-    (v_q1,  'quality', 'active',   '임박 품질전',      v_a, v_b,   1440, interval '3 hours',              false),
-    (v_s1,  'speed',   'active',   '임박 속도전',      v_a, v_b,   1440, interval '3 hours',              false),
-    (v_p1,  'speed',   'pending',  '임박 모집',        v_c, null,    60, null,                            false),
-    (v_j1,  'speed',   'judging',  '임박 판정 중',     v_a, v_b,   1440, interval '1 hour',               false),
-    (v_f1,  'speed',   'finished', '임박 종결',        v_a, v_b,   1440, interval '1 hour',               false),
-    (v_e1,  'speed',   'active',   '임박 마감 경과',   v_a, v_b,   1440, interval '-1 minute',            false),
-    (v_l1,  'speed',   'active',   '임박 3일 6h1m',    v_a, v_b,   4320, interval '6 hours 1 minute',     false),
-    (v_l2,  'speed',   'active',   '임박 3일 5h59m',   v_a, v_b,   4320, interval '5 hours 59 minutes',   false),
-    (v_h1,  'speed',   'active',   '임박 60분 31m',    v_a, v_b,     60, interval '31 minutes',           false),
-    (v_h2,  'speed',   'active',   '임박 60분 30m',    v_a, v_b,     60, interval '30 minutes',           false),
-    (v_h3,  'speed',   'active',   '임박 60분 29m',    v_a, v_b,     60, interval '29 minutes',           false),
-    (v_bb1, 'speed',   'active',   '임박 봇 1',        v_u, v_bot,   10, interval '4 minutes',            true),
-    (v_bb2, 'speed',   'active',   '임박 봇 2',        v_u, v_bot,   10, interval '4 minutes',            true),
-    (v_bb3, 'speed',   'active',   '임박 봇 3',        v_u, v_bot,   10, interval '6 minutes',            true),
-    (v_bb4, 'speed',   'active',   '임박 봇 4',        v_u, v_bot,   10, interval '6 minutes',            true),
-    (v_bb5, 'speed',   'active',   '임박 봇 5',        v_u, v_bot,   10, interval '4 minutes',            true),
-    (v_bb6, 'speed',   'active',   '임박 봇 6',        v_u, v_bot,   10, interval '4 minutes',            true)
-  ) as v(id, type, status, title, creator, opponent, mins, left_, is_bot);
+    (v_q1,  'quality', 'active',   '임박 품질전',      v_a, v_b,   1440, interval '3 hours'),
+    (v_s1,  'speed',   'active',   '임박 속도전',      v_a, v_b,   1440, interval '3 hours'),
+    (v_p1,  'speed',   'pending',  '임박 모집',        v_c, null,    60, null),
+    (v_j1,  'speed',   'judging',  '임박 판정 중',     v_a, v_b,   1440, interval '1 hour'),
+    (v_f1,  'speed',   'finished', '임박 종결',        v_a, v_b,   1440, interval '1 hour'),
+    (v_e1,  'speed',   'active',   '임박 마감 경과',   v_a, v_b,   1440, interval '-1 minute'),
+    (v_l1,  'speed',   'active',   '임박 3일 6h1m',    v_a, v_b,   4320, interval '6 hours 1 minute'),
+    (v_l2,  'speed',   'active',   '임박 3일 5h59m',   v_a, v_b,   4320, interval '5 hours 59 minutes'),
+    (v_h1,  'speed',   'active',   '임박 60분 31m',    v_a, v_b,     60, interval '31 minutes'),
+    (v_h2,  'speed',   'active',   '임박 60분 30m',    v_a, v_b,     60, interval '30 minutes'),
+    (v_h3,  'speed',   'active',   '임박 60분 29m',    v_a, v_b,     60, interval '29 minutes')
+  ) as v(id, type, status, title, creator, opponent, mins, left_);
 
-  -- battles_create_participants 트리거가 생성자 행을 이미 만든다. 상대(사람 또는 봇) 행만 넣는다.
+  -- battles_create_participants 트리거가 생성자 행을 이미 만든다. 상대 행만 넣는다.
   insert into public.battle_participants (battle_id, user_id)
   select b.id, b.opponent_id
   from public.battles b
   where b.id = any(v_ours) and b.opponent_id is not null;
 
-  -- 사람 제출: 품질전 B, 속도전 A, 봇전 5의 U. 촬영 시각은 사람 행에 필수다.
+  -- 사람 제출: 품질전 B, 속도전 A. 촬영 시각은 필수다.
   insert into public.battle_submissions (battle_id, user_id, object_path, captured_at)
   values
     (v_q1,  v_b, v_q1::text  || '/' || v_b::text || '/1.jpg', now()),
-    (v_s1,  v_a, v_s1::text  || '/' || v_a::text || '/1.jpg', now()),
-    (v_bb5, v_u, v_bb5::text || '/' || v_u::text || '/1.jpg', now());
-
-  -- 봇 제출 행: 사진도 촬영 시각도 없고 submitted_at이 t_bot이다(start_bot_battle과 같은 모양).
-  insert into public.battle_submissions (battle_id, user_id, object_path, captured_at, submitted_at)
-  values
-    (v_bb1, v_bot, null, null, now() + interval '30 seconds'),
-    (v_bb2, v_bot, null, null, now() + interval '4 minutes' - interval '1 second'),
-    (v_bb3, v_bot, null, null, now() + interval '1 minute'),
-    (v_bb4, v_bot, null, null, now() + interval '6 minutes' - interval '1 second'),
-    (v_bb5, v_bot, null, null, now() + interval '3 minutes'),
-    (v_bb6, v_bot, null, null, now() - interval '30 seconds');
+    (v_s1,  v_a, v_s1::text  || '/' || v_a::text || '/1.jpg', now());
 
   -- ---------------------------------------------------------------------
   -- 적재: 호출은 변수로 먼저 받는다
@@ -190,21 +160,7 @@ begin
     'long_5h59m_rows', (select count(*) from public.notification_outbox o where o.battle_id = v_l2),
     'half_31m_rows', (select count(*) from public.notification_outbox o where o.battle_id = v_h1),
     'half_30m_rows', (select count(*) from public.notification_outbox o where o.battle_id = v_h2),
-    'half_29m_rows', (select count(*) from public.notification_outbox o where o.battle_id = v_h3),
-    'bot_tbot_soon_user', (select count(*) from public.notification_outbox o
-                           where o.battle_id = v_bb1 and o.recipient_id = v_u),
-    'bot_tbot_late_user', (select count(*) from public.notification_outbox o
-                           where o.battle_id = v_bb2 and o.recipient_id = v_u),
-    'bot_tbot_past_user', (select count(*) from public.notification_outbox o
-                           where o.battle_id = v_bb6 and o.recipient_id = v_u),
-    'bot_battle_rows', (select count(*) from public.notification_outbox o
-                        where o.battle_id in (v_bb1, v_bb2, v_bb6)),
-    'bot_outside_rows', (select count(*) from public.notification_outbox o
-                         where o.battle_id in (v_bb3, v_bb4)),
-    'bot_user_submitted_rows', (select count(*) from public.notification_outbox o
-                                where o.battle_id = v_bb5),
-    'bot_recipient_rows', (select count(*) from public.notification_outbox o
-                           where o.battle_id = any(v_ours) and o.recipient_id = v_bot)
+    'half_29m_rows', (select count(*) from public.notification_outbox o where o.battle_id = v_h3)
   );
 
   -- 모양: 품질전 A의 행 하나로 본다.
@@ -284,10 +240,10 @@ begin
       has_function_privilege('service_role', 'public.enqueue_deadline_reminders()', 'execute')
   );
 
-  -- 기대 행 수 11 = 품질전 A 1 + 속도전 B 1 + 3일 5h59m 2 + 60분 30m 2 + 60분 29m 2 + 봇전 사용자 3.
+  -- 기대 행 수 8 = 품질전 A 1 + 속도전 B 1 + 3일 5h59m 2 + 60분 30m 2 + 60분 29m 2.
   v_expected := jsonb_build_object(
     'first_covers_ours', true,
-    'our_rows', 11,
+    'our_rows', 8,
     'non_deadline_kind_rows', 0,
     'q1_unsubmitted_a', 1,
     'q1_submitted_b', 0,
@@ -302,13 +258,6 @@ begin
     'half_31m_rows', 0,
     'half_30m_rows', 2,
     'half_29m_rows', 2,
-    'bot_tbot_soon_user', 1,
-    'bot_tbot_late_user', 1,
-    'bot_tbot_past_user', 1,
-    'bot_battle_rows', 3,
-    'bot_outside_rows', 0,
-    'bot_user_submitted_rows', 0,
-    'bot_recipient_rows', 0,
     'shape_kind', 'deadline_soon',
     'shape_dedup_key', true,
     'shape_status', 'pending',
@@ -318,7 +267,7 @@ begin
     'shape_deadline_matches', true
   ) || jsonb_build_object(
     'second_run', 0,
-    'our_rows_after_second', 11,
+    'our_rows_after_second', 8,
     'claim_returned_array', true,
     'drop_after_deadline', 'dropped',
     'drop_not_active', 'dropped',

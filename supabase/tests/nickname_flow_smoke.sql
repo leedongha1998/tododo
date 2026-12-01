@@ -29,7 +29,10 @@
 --   pool_*       양성 대조: 기본 별명 조합에 걸리는 금칙어를 넣으면 assert_nickname_pool_valid()가 실패한다
 do $$
 declare
-  v_bot uuid := public.bot_user_id();
+  -- 옛 연습 봇의 고정 id(bot-redefine M3가 bot_user_id()와 봇 profiles 행을 지운다). M3 전·후 둘 다에서
+  -- 돌도록 리터럴로 두고, 봇 행이 있는지에 따라 기대값을 가른다.
+  v_bot uuid := '00000000-0000-0000-0000-00000000b07b';
+  v_bot_exists boolean := exists (select 1 from public.profiles where id = '00000000-0000-0000-0000-00000000b07b');
   v_a uuid := gen_random_uuid();   -- 주인공
   v_b uuid := gen_random_uuid();   -- 남(이름이 그대로인지, 중복 이름)
   v_c uuid := gen_random_uuid();   -- 상태 행이 있는 사용자(2단계 대상 아님)
@@ -130,7 +133,7 @@ begin
     execute 'reset role';
   end loop;
 
-  -- 읽기는 그대로다(모집 목록·상대 카드가 깨지지 않는다). 봇·남 포함 다섯 행이 보인다.
+  -- 읽기는 그대로다(모집 목록·상대 카드가 깨지지 않는다). 남 포함 네 행(+ 봇 행이 남아 있으면 다섯)이 보인다.
   execute 'set local role authenticated';
   select count(*) into v_read_count
   from public.profiles
@@ -354,7 +357,7 @@ begin
   from public.profiles p
   where p.id in (v_c, v_d, v_t, v_bot)
     and p.deleted_at is null
-    and p.id <> public.bot_user_id()
+    and p.id <> v_bot
     and not exists (select 1 from public.nickname_states s where s.user_id = p.id);
 
   perform set_config('request.jwt.claims', json_build_object('sub', v_c, 'role', 'authenticated')::text, true);
@@ -411,7 +414,7 @@ begin
     'new_stats', 5,
 
     'write_results', '/거부/거부/거부/거부/거부',
-    'write_read_count', 5,
+    'write_read_count', case when v_bot_exists then 5 else 4 end,
     'write_a_unchanged', true,
 
     'set_returned', '수달 왕',
@@ -436,7 +439,7 @@ begin
     'delete_auth_user', 0,
 
     'others_b_name', '수달 왕',
-    'others_bot_name', '연습 봇',
+    'others_bot_name', case when v_bot_exists then '연습 봇' end,
     'others_tombstone_name', '탈퇴한 사용자',
     'others_tombstone_rpcs', '/ACCOUNT_DELETED/ACCOUNT_DELETED/ACCOUNT_DELETED',
 

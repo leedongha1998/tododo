@@ -191,13 +191,16 @@ begin
     'insert_no_consent', 'RLS 차단',
     'insert_consented', 'RLS 차단',
     'anon_denied', '권한 없음',
-    -- active_titles는 2026-11-27 bot-battle-judged B단계가 더했다(철회로 포기되는 대상을 개수가
-    -- 아니라 제목으로 보여 준다 - 진행 중인 "내가 판정" 연습이 있는 사용자가 0개를 버그로 읽지
-    -- 않게). 오래된 순 최대 3개라 순서가 고정이다.
+    -- 2026-12-01 bot-redefine M2: active_titles는 targets(제목·종류, 오래된 순 최대 5)로 바뀌었고,
+    -- 혼자 도전 개수·연속 지킴이 더해졌다(이 사용자는 혼자 도전이 없다). 철회 결과에 solo_forfeited가 있다.
     'impact', jsonb_build_object('active_count', 2,
-                                 'active_titles', jsonb_build_array('진행 중 속도전', '판정 중 품질전'),
-                                 'pending_count', 1),
-    'withdraw', jsonb_build_object('forfeited', 2, 'cancelled', 1),
+                                 'pending_count', 1,
+                                 'solo_count', 0,
+                                 'solo_streak', 0,
+                                 'targets', jsonb_build_array(
+                                   jsonb_build_object('title', '진행 중 속도전', 'kind', 'battle'),
+                                   jsonb_build_object('title', '판정 중 품질전', 'kind', 'battle'))),
+    'withdraw', jsonb_build_object('forfeited', 2, 'cancelled', 1, 'solo_forfeited', 0),
     'w1', 'finished/B/A',
     'w2', 'finished/B/A',
     'w3', 'cancelled',

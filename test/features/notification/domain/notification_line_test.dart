@@ -190,6 +190,41 @@ void main() {
     });
   });
 
+  group('혼자 도전 종결(같은 kind finished, is_solo)', () {
+    test('지킴은 지켰어요 + 점수, 못 지킴은 사유 없이 못 지켰어요 + 점수', () {
+      final kept = notificationLine('finished', {
+        'title': '설거지',
+        'is_solo': true,
+        'solo_result': 'kept',
+        'score_delta': 1,
+      })!;
+      expect(kept.text, '${AppStrings.notificationSoloKept} · +1점');
+      expect(kept.icon, AppIcons.trophy);
+
+      for (final result in ['not_started', 'below_criteria', 'deadline_passed']) {
+        final missed = notificationLine('finished', {
+          'title': '설거지',
+          'is_solo': true,
+          'solo_result': result,
+          'score_delta': -1,
+        })!;
+        expect(missed.text, '${AppStrings.notificationSoloMissed} · -1점');
+        expect(missed.icon, AppIcons.lose);
+      }
+
+      // 하한 0에 걸리면 점수 조각은 기존 규칙(변화 없음)이다.
+      expect(
+        notificationLine('finished', {'title': '설거지', 'is_solo': true, 'solo_result': 'forfeit', 'score_delta': 0})!.text,
+        '${AppStrings.notificationSoloMissed} · ${AppStrings.notificationScoreUnchanged}',
+      );
+    });
+
+    test('is_solo가 없는 행(사람 대결)은 그대로 승/패 줄이다', () {
+      final line = notificationLine('finished', {'title': '방 청소', 'outcome': 'win', 'score_delta': 3})!;
+      expect(line.text, '${AppStrings.notificationFinishedWin} · +3점');
+    });
+  });
+
   group('시각 표기', () {
     test("'11월 8일 오후 3:04' 꼴이다", () {
       expect(notificationTimeLabel(DateTime(2026, 11, 8, 15, 4)), '11월 8일 오후 3:04');

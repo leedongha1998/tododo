@@ -50,6 +50,16 @@ String _scorePhrase(Object? delta) {
 NotificationLine _finishedLine(Map<String, dynamic> payload) {
   final outcome = payload['outcome'];
   final score = _scorePhrase(payload['score_delta']);
+  // 혼자 도전(bot-redefine, 2026-12-01 오너 확정): 같은 kind를 문구만 갈라 읽는다. 승/패가 아니라
+  // 지킴/못 지킴이고 사유는 담지 않는다 — 서버 `notification_text.ts`의 `is_solo` 갈래와 같은 사실이다.
+  if (payload['is_solo'] == true) {
+    final kept = payload['solo_result'] == 'kept';
+    return NotificationLine(
+      text: '${kept ? AppStrings.notificationSoloKept : AppStrings.notificationSoloMissed} · $score',
+      title: _titleOf(payload),
+      icon: kept ? AppIcons.trophy : AppIcons.lose,
+    );
+  }
   final (String base, IconData icon) = switch (outcome) {
     'win' => (AppStrings.notificationFinishedWin, AppIcons.trophy),
     'draw' => (AppStrings.notificationFinishedDraw, AppIcons.hourglass),

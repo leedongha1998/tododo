@@ -577,6 +577,9 @@ class AppStrings {
   static const notificationFinishedWin = '이겼어요';
   static const notificationFinishedLoss = '졌어요';
   static const notificationFinishedDraw = '무승부예요';
+  // 혼자 도전 종결(같은 kind 'finished', payload is_solo). 서버 푸시 문구와 같은 사실로 읽는다.
+  static const notificationSoloKept = '지켰어요';
+  static const notificationSoloMissed = '못 지켰어요';
   static const notificationVoided = '판정이 무효가 됐어요';
   static const notificationCancelled = '상대가 탈퇴해서 취소됐어요';
   // 사건이 일어난 시각. 한 가지 꼴만 쓴다('11월 8일 오후 3:04'). 오늘 것도 같은 꼴이고

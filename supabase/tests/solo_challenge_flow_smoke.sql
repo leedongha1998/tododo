@@ -1112,7 +1112,8 @@ begin
     'start_photo_other_user', 'msg:이 혼자 도전을 건 사람이 아닙니다.',
     'start_photo_bad_kind', 'BAD_REQUEST',
     'start_photo_window_closed', 'START_WINDOW_CLOSED',
-    'start_photo_window_closed_finish', 'START_WINDOW_CLOSED',
+    'start_photo_window_closed_finish', 'START_WINDOW_CLOSED'
+  ) || jsonb_build_object(
     'finish_in_window_result', 'finish/active/true',
     'finish_in_window_row', 'finish/1/true',
     'finish_in_window_jobs', '1/min_criteria/true',
@@ -1152,7 +1153,8 @@ begin
     'not_started', 'finished/not_started/-1',
     'not_started_jobs', '0',
     'deadline_passed', 'finished/deadline_passed',
-    'settle_my_count_positive', 'true',
+    'settle_my_count_positive', 'true'
+  ) || jsonb_build_object(
     'void_result', 'voided',
     'void_shape', 'voided/null/true/null',
     'void_stats_same', 'true',
@@ -1193,7 +1195,8 @@ begin
     'withdraw_replay_after_consent', 'accepted',
     'delete_shape', 'cancelled/null/true',
     'delete_jobs', '0',
-    'delete_stats', '0',
+    'delete_stats', '0'
+  ) || jsonb_build_object(
     'delete_notify', '0',
     'reminder_counts', '0/1/0/1/0',
     'wrong_path_accept_submission', 'SOLO_WRONG_PATH',

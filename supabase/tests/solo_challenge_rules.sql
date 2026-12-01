@@ -322,7 +322,8 @@ begin
     'schema_solo_finished_no_winner', 'accepted',
     'schema_finish_count3', 'solo_challenges_finish_count_check',
     'schema_proof_value', 'solo_challenges_start_proof_check',
-    'schema_proof_pair', 'solo_start_proof_pair',
+    'schema_proof_pair', 'solo_start_proof_pair'
+  ) || jsonb_build_object(
     'schema_photo_pair', 'solo_start_photo_pair',
     'schema_grace_without_finish', 'solo_retry_grace_check',
     'schema_result_pair', 'solo_result_pair',

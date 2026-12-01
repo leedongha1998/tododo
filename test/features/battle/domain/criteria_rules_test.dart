@@ -125,4 +125,62 @@ void main() {
       );
     });
   });
+
+  // proof-action: 차단의 두 갈래. 서버가 "차단 + 품질전 + 장면"으로 품질전만 불가를 알린다.
+  group('criteriaGenerateBlockKind', () {
+    const passed = CriteriaCheckResult(
+      checkId: 'c1',
+      provable: true,
+      minCriteria: ['열려 있는 창문이 보인다'],
+      callsLeft: 9,
+    );
+    const noScene = CriteriaCheckResult(
+      checkId: 'c2',
+      provable: false,
+      blockReason: '하지 않은 일은 찍을 장면이 없어요',
+      callsLeft: 9,
+    );
+    const withScene = CriteriaCheckResult(
+      checkId: 'c3',
+      provable: false,
+      blockReason: '장면의 차이로는 누가 더 잘했는지 가를 수 없어요.',
+      minCriteria: ['열려 있는 창문이 보인다'],
+      callsLeft: 9,
+    );
+
+    test('통과면 갈래가 없다', () {
+      expect(criteriaGenerateBlockKind(type: 'speed', result: passed), isNull);
+      expect(criteriaGenerateBlockKind(type: 'quality', result: passed), isNull);
+    });
+
+    test('속도전 차단은 언제나 찍을 장면 없음이다(장면이 실려 와도)', () {
+      expect(criteriaGenerateBlockKind(type: 'speed', result: noScene), CriteriaBlockKind.noScene);
+      expect(criteriaGenerateBlockKind(type: 'speed', result: withScene), CriteriaBlockKind.noScene);
+    });
+
+    test('품질전 차단은 장면이 없으면 찍을 장면 없음, 있으면 품질전만 불가다', () {
+      expect(criteriaGenerateBlockKind(type: 'quality', result: noScene), CriteriaBlockKind.noScene);
+      expect(
+        criteriaGenerateBlockKind(type: 'quality', result: withScene),
+        CriteriaBlockKind.qualityOnly,
+      );
+    });
+  });
+
+  group('CriteriaCheckResult.fromMap', () {
+    test('차단인데 장면이 실린 응답(품질전만 불가)을 그대로 읽는다', () {
+      final result = CriteriaCheckResult.fromMap({
+        'check_id': 'c4',
+        'provable': false,
+        'block_reason': '장면의 차이로는 누가 더 잘했는지 가를 수 없어요.',
+        'min_criteria': ['열려 있는 창문이 보인다', '개어 놓은 이불이 보인다'],
+        'superiority_criteria': null,
+        'calls_left': 7,
+      });
+      expect(result.provable, isFalse);
+      expect(result.minCriteria, ['열려 있는 창문이 보인다', '개어 놓은 이불이 보인다']);
+      expect(result.superiorityCriteria, isNull);
+      expect(criteriaGenerateBlockKind(type: 'quality', result: result), CriteriaBlockKind.qualityOnly);
+    });
+  });
 }

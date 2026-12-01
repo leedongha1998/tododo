@@ -12,7 +12,10 @@ class CriteriaCheckResult {
   /// 이 결과로 대결을 만들거나 기준을 바꿀 때 서버에 넘기는 증서 id.
   final String checkId;
 
-  /// 사진으로 증명할 수 있는 미션인지. false면 대결로 만들 수 없다.
+  /// 기준이 만들어졌는지. false면 이 증서로 대결·도전을 만들 수 없다.
+  ///
+  /// false여도 [minCriteria]가 비어 있지 않을 수 있다 — 품질전에서 장면은 찾았지만 우열을 가를 요소가
+  /// 없을 때다(proof-action). 갈래는 `criteriaGenerateBlockKind`가 읽는다.
   final bool provable;
 
   /// 차단 사유 한 줄(provable이 false일 때만).

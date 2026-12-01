@@ -103,8 +103,50 @@ Edge 로그에 `캐시 적재를 건너뜀: 금지어`가 뜨는 제목이 있�
 
 ## 진행 기록
 
-(구현하면서 채운다.)
+단계 순서는 위 표 그대로 진행했다(바꾼 것 없음).
+
+| # | 커밋 | 검증(이 컨테이너, 스크래치패드의 Flutter 3.47.9·Deno 2.6.6, import map) |
+|---|---|---|
+| 0 | `docs: 증명 행동 구현 계획, 설계 결정 1을 A(열지 않는다)로 확정` | — |
+| 1 | `feat: 기준 생성·재검사·판정 지시를 증명 행동 기준으로 바꾸고 프롬프트 버전을 p2로 올린다` | `deno test …/prompts_test.ts` 15 통과 |
+| 2 | `feat: 기준 생성 응답에서 차단 갈래(찍을 장면 없음 / 품질전만 불가)를 판별한다` | `deno test …/schemas_test.ts` 19 통과 |
+| 3 | `feat: 얼굴·시각·시간을 요구하는 AI 원본 기준은 캐시에 넣지 않는다` | `deno test …/criteria_cache_test.ts` 16 통과, `deno check` 6개 함수 index.ts 모두 종료 코드 0 |
+| 4 | `feat: 캐시 적중 차단 증서의 고정 사유를 … 두 갈래로 바꾼다` | **실행 안 함**(원격 DB 필요). pglast로 마이그레이션·스모크·이어 붙인 드라이런 파일의 SQL/PLpgSQL 구문만 파싱(오류 0). `bash -n` 통과 |
+| 5 | `feat: 기준 생성 차단의 갈래를 읽는 criteriaGenerateBlockKind` | `flutter test …/criteria_rules_test.dart` 통과 |
+| 6 | `feat: 증명 행동 문구 — …` | 아래 최종 검증 |
+
+**최종 검증(단계 6 뒤)**
+- `flutter analyze` → `No issues found!`, 종료 코드 0
+- `flutter test` → `+1037: All tests passed!`, 종료 코드 0
+- `deno test supabase/functions/_shared/` → `88 passed | 0 failed`, 종료 코드 0
+
+**못 한 검증**
+- SQL 스모크 실행·롤백 드라이런(`dry_run_proof_action.sh`): 이 컨테이너에서 DB를 쓸 수 없다 → 메인 세션이 원격에서.
+- `flutter build apk --release --dart-define-from-file=env.json`: 이 컨테이너에 Android SDK·`env.json`이 없다.
+  새 패키지·네이티브 변경이 없어 릴리스 고유 위험은 낮지만 돌리지 않았다.
+- 실제 Gemini 출력: 위 "배포 후 실제 AI로 확인할 목록".
 
 ## 설계와 다른 점
 
-(생기면 여기에 쌓는다.)
+1. `issue_cached_criteria_check`의 갈래 조건에 `jsonb_typeof(min_criteria) = 'array'`를 먼저 본다(설계 4.3은
+   `jsonb_array_length(...) > 0`만). 차단 행은 제약이 목록 모양을 강제하지 않아, 배열이 아닌 값이면
+   `jsonb_array_length`가 예외를 내고 그것이 "적중 발급 실패 → 한도 1회로 생성"이 된다. 지금 적재 경로는 늘 배열을
+   쓰므로 동작 차이는 없다.
+2. 적재 거름망에 걸리면 **임베딩도 부르지 않는다**(설계 4.4는 `put_criteria_cache`를 부르지 않는다고만 적었다).
+   넣지 않을 행의 벡터는 필요 없고, `skip_cache` 경로에서 5초 대기를 아낀다. 로그는 `console.log('캐시 적재를 건너뜀: 금지어')`.
+3. 품질전 차단에서 `superiority_criteria`가 비어 있지 않으면 **장면 유무와 상관없이** AI 실패로 본다(설계 표의
+   "품질전 차단 + 우열 목록이 비어 있지 않음" 행을 두 경우 모두에 적용). 빈 배열은 null과 같게 본다.
+4. 위젯 테스트 헬퍼 `_scrollToGenerate`를 더했다. 속도전 제목 안내가 옛 문장보다 길어 800x600 테스트 화면에서
+   생성 버튼이 ListView의 미리 그리는 범위 밖으로 밀려 `ensureVisible`이 찾지 못하는 테스트가 두 개 생겼다
+   (화면 동작과 무관).
+5. 문구 규칙 테스트(`soloCriteriaBlocked`·`battleTitleHintSpeed`에 "대결" 없음, `battleCriteriaMinHint`에 "마감")는
+   `test/features/battle/domain/criteria_rules_test.dart`의 그룹으로 두었다(별도 파일을 만들지 않았다).
+
+## 남은 문제
+
+- 거름망 패턴 `\d+\s*(시간|시|분|초)`은 "3분의 1", "2초점" 같은 말도 걸러 캐시에 안 넣는다(손해는 다음 사람의 AI 1회).
+  반대로 숫자 없이 쓴 "일곱 시"·"아침 시각" 같은 표현은 거르지 못한다 — 지시(p2)와 재검사가 1차 방어선이다.
+- 품질전만 불가 여부를 AI가 판단하므로 같은 제목이 날에 따라 열리거나 막힐 수 있다(spec 트레이드오프). 적중이면
+  캐시가 그 판단을 고정한다(탈출구 `AI에게 다시 확인받기`).
+- `criteria_cache_smoke.sql`이 criteria-cache 이후 생긴 마이그레이션(별명·혼자 도전의 `delete_account` 등) 위에서도
+  그대로 통과하는지는 이 작업에서 확인하지 못했다. 드라이런에서 proof-action과 무관한 항목이 어긋나면 그 원인부터 본다.

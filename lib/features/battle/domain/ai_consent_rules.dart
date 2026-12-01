@@ -10,11 +10,25 @@ const consentRequiredHint = 'CONSENT_REQUIRED';
 bool isConsentRequiredError(Object error) =>
     error is PostgrestException && error.hint == consentRequiredHint;
 
-/// 철회 확인 대화상자 본문. 처리될 대결이 없으면 뒷문장만 보여 준다(design.md 화면 2).
-String consentWithdrawalMessage(ConsentWithdrawalImpact impact) {
-  if (impact.activeCount == 0 && impact.pendingCount == 0) {
-    return AppStrings.aiConsentWithdrawAfter;
-  }
-  return '${AppStrings.aiConsentWithdrawImpact(impact.activeCount, impact.pendingCount)}\n'
-      '${AppStrings.aiConsentWithdrawAfter}';
+/// 철회 확인 줄(design §5.11). 0인 줄은 그리지 않는다. 점수 숫자는 종류와 맞는다(사람 대결 -3,
+/// 혼자 도전 각 -1). 마지막 줄은 언제나 "다시 동의하기 전까지 …"다.
+List<String> aiConsentWithdrawLines(ConsentWithdrawalImpact impact) {
+  final ongoing = impact.activeCount + impact.soloCount;
+  final shown = impact.targets.take(5).toList();
+  return [
+    if (impact.activeCount > 0) AppStrings.aiConsentWithdrawBattles(impact.activeCount),
+    if (impact.soloCount > 0) AppStrings.aiConsentWithdrawSolos(impact.soloCount),
+    if (impact.soloCount > 0 && impact.soloStreak > 0) AppStrings.aiConsentWithdrawStreak(impact.soloStreak),
+    if (impact.pendingCount > 0) AppStrings.aiConsentWithdrawPending(impact.pendingCount),
+    if (shown.isNotEmpty)
+      AppStrings.aiConsentWithdrawTargets(
+        shown.map((target) => '「${target.title}」').join(', '),
+        ongoing > shown.length ? ongoing - shown.length : 0,
+      ),
+    AppStrings.aiConsentWithdrawAfter,
+  ];
 }
+
+/// 철회 확인 대화상자 본문(줄을 이어 붙인 것).
+String consentWithdrawalMessage(ConsentWithdrawalImpact impact) =>
+    aiConsentWithdrawLines(impact).join('\n');

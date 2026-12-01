@@ -61,7 +61,11 @@ class _AiConsentSettingsScreenState extends ConsumerState<AiConsentSettingsScree
       // 동의 없이는 참가도 막히므로, 다시 본 목록이 지금 상태와 맞게 첫 묶음부터 시작하게 한다.
       ref.invalidate(openRecruitFeedProvider);
       ref.invalidate(battleRecordsProvider);
-      // 철회는 진행 중 대결을 포기(-3)로 끝내므로 점수도 함께 바뀐다.
+      // 진행 중인 혼자 도전도 못 지킴(포기)으로 끝난다(bot-redefine).
+      ref.invalidate(soloRecordsProvider);
+      ref.invalidate(mySoloSummariesProvider);
+      ref.invalidate(soloSetupProvider);
+      // 철회는 진행 중 대결을 포기(-3)로, 혼자 도전을 못 지킴(-1)으로 끝내므로 점수도 함께 바뀐다.
       ref.invalidate(myPlayerStatsProvider);
       messenger.showSnackBar(
         const SnackBar(content: KeepWordsText(AppStrings.aiConsentWithdrawDone)),

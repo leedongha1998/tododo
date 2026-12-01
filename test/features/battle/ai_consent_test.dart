@@ -388,6 +388,9 @@ void main() {
     expect(findText(AppStrings.aiConsentTitle), findsOneWidget);
     expect(battleRepository.joinCount, 0);
 
+    // 동의 고지가 혼자 도전 문장만큼 길어져(bot-redefine §8.1) 기본 시험 화면에서 버튼이 아래로 밀린다.
+    await tester.ensureVisible(findText(AppStrings.aiConsentDisagree));
+    await tester.pumpAndSettle();
     await tester.tap(findText(AppStrings.aiConsentDisagree));
     await tester.pumpAndSettle();
 
@@ -482,7 +485,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(findText(AppStrings.aiConsentWithdrawConfirmTitle), findsOneWidget);
-    expect(findTextContaining('진행 중인 대결 2개'), findsOneWidget);
+    expect(findTextContaining('진행 중인 사람과의 대결 2개'), findsOneWidget);
     expect(findTextContaining('모집 중인 대결 1개'), findsOneWidget);
 
     await tester.tap(findText(AppStrings.aiConsentWithdrawConfirm));

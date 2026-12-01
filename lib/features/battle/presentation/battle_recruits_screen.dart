@@ -25,6 +25,8 @@ import 'ai_consent_screen.dart';
 import 'battle_chips.dart';
 import 'create_battle_screen.dart';
 import 'recruit_detail_sheet.dart';
+import 'solo_entry_card.dart';
+import 'solo_start_screen.dart';
 import 'vs_intro.dart';
 
 /// 검색어 입력이 멈춘 뒤 조건을 적용하기까지 기다리는 시간.
@@ -376,6 +378,9 @@ class _BattleRecruitsScreenState extends ConsumerState<BattleRecruitsScreen> {
     // 목록이 아니라 안내 한 칸을 그리고 있으면 꼬리(이어 불러오기 상태)는 뜻이 없다.
     final tail = body == null ? _buildTail(feed) : null;
     final tailCount = tail != null ? 1 : 0;
+    // 혼자 도전 입구는 **목록의 첫 카드**다(고정 조작 영역을 늘리지 않는다). 모집이 있으면 스크롤로
+    // 밀려나고, 모집 0건·조회 실패에서도 그린다 — 상대를 찾다 막혔을 때 혼자 할 수 있는 길이다.
+    const headerCount = 1;
 
     return RefreshIndicator(
       // 새로고침하면 목록은 처음 묶음부터 다시 시작한다. 배너·FAB 분기가 보는 한도도 함께 읽는다.
@@ -396,9 +401,19 @@ class _BattleRecruitsScreenState extends ConsumerState<BattleRecruitsScreen> {
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         // 아래 여백은 만들기 버튼(FAB)이 마지막 카드를 가리지 않게 하려는 것이다.
         padding: const EdgeInsets.fromLTRB(20, 16, 20, AppTheme.fabClearance),
-        itemCount: bodyCount + tailCount,
+        itemCount: headerCount + bodyCount + tailCount,
         itemBuilder: (context, index) {
-          final slot = index;
+          if (index == 0) {
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: SoloEntryCard(
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const SoloStartScreen()),
+                ),
+              ),
+            );
+          }
+          final slot = index - headerCount;
           if (slot < bodyCount) {
             if (body != null) return body;
             _maybeLoadMore(feed!, slot, items.length);

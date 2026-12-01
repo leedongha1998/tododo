@@ -17,6 +17,7 @@ import '../domain/battle_summary.dart';
 import 'battle_chips.dart';
 import 'battle_summary_list.dart';
 import 'edit_recruit_criteria_screen.dart';
+import 'solo_start_screen.dart';
 
 /// `내 대결` 탭. "내가 지금 걸어 둔 것 전부"가 모이는 자리다.
 ///
@@ -234,10 +235,21 @@ class MyBattlesScreen extends ConsumerWidget {
               StatusMessage.empty(
                 message: AppStrings.battleMyBattlesEmpty,
                 detail: AppStrings.battleFinishedInProfile,
-                action: FilledButton(
-                  onPressed: () =>
-                      ref.read(selectedTabProvider.notifier).select(AppTab.find),
-                  child: const KeepWordsText(AppStrings.battleFind),
+                // 상대를 찾는 것이 먼저이므로 혼자 도전은 **보조 버튼**으로 둔다.
+                action: Column(
+                  children: [
+                    FilledButton(
+                      onPressed: () =>
+                          ref.read(selectedTabProvider.notifier).select(AppTab.find),
+                      child: const KeepWordsText(AppStrings.battleFind),
+                    ),
+                    TextButton(
+                      onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute(builder: (_) => const SoloStartScreen()),
+                      ),
+                      child: const KeepWordsText(AppStrings.soloStartTitle),
+                    ),
+                  ],
                 ),
               ),
             ],

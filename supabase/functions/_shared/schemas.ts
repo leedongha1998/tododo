@@ -215,12 +215,6 @@ export interface SubmitEvidenceRequest {
   objectPath: string;
   /// 앱이 보낸 촬영 시각. 서버 대조에만 쓰고 AI로는 보내지 않는다(결정 69).
   capturedAt: string;
-  /// 연습 대결(내가 판정)의 판정 입력. **그 길에서만 온다** - 보내지 않으면 null이고,
-  /// 서버(accept_submission)가 대결의 bot_judge와 짝이 맞는지 본다
-  /// (self인데 null이면 BOT_SELF_VERDICT_REQUIRED, 그 밖인데 값이 있으면 FORBIDDEN).
-  ///
-  /// 불린 하나뿐이다 - 판정 선택지가 통과/미달 둘이고 자유 텍스트 사유를 받지 않기 때문이다.
-  selfVerdict: boolean | null;
 }
 
 /// 증거 제출 요청 검증. 경로는 JWT로 확인한 호출자의 폴더여야 한다
@@ -246,17 +240,7 @@ export function parseSubmitEvidenceRequest(body: unknown, userId: string): Submi
     throw new ValidationError('촬영 시각이 올바르지 않습니다.');
   }
 
-  // 없거나 null이면 null(사람 대결·AI 판정 연습). 불린이 아닌 값은 **조용히 null로 바꾸지 않고
-  // 거부한다** - 'false' 같은 문자열을 받아 넘기면 판정이 뒤집힌 채로 기록된다.
-  let selfVerdict: boolean | null = null;
-  if (raw.self_verdict !== undefined && raw.self_verdict !== null) {
-    if (typeof raw.self_verdict !== 'boolean') {
-      throw new ValidationError('self_verdict가 올바르지 않습니다.');
-    }
-    selfVerdict = raw.self_verdict;
-  }
-
-  return { battleId, objectPath, capturedAt, selfVerdict };
+  return { battleId, objectPath, capturedAt };
 }
 
 /// ③ 최소 기준 판정 응답 스키마(사진 한 장).

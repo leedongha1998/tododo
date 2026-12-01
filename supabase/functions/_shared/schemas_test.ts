@@ -29,8 +29,6 @@ Deno.test('증거 제출 요청은 본인 폴더 경로만 받는다', () => {
   );
   assertEquals(request.battleId, battleId);
   assertEquals(request.capturedAt, '2026-09-16T01:02:03.000Z');
-  // 보내지 않으면 자기 판정이 없는 것이다(사람 대결·AI 판정 연습).
-  assertEquals(request.selfVerdict, null);
 
   // 남의 폴더, 다른 대결 폴더, 폴더만 있고 파일이 없는 경로는 모두 거부한다.
   const otherUser = '99999999-7777-8888-9999-000000000000';
@@ -68,22 +66,19 @@ Deno.test('증거 제출 요청은 본인 폴더 경로만 받는다', () => {
   );
 });
 
-Deno.test('연습 대결의 자기 판정은 불린 하나로만 받는다', () => {
-  const base = {
-    battle_id: battleId,
-    object_path: `${battleId}/${userId}/photo.jpg`,
-    captured_at: '2026-09-16T01:02:03.000Z',
-  };
-
-  // 통과/미달 두 값만 있고 사유는 받지 않는다(판정 선택지는 정해진 버튼뿐이다).
-  assertEquals(parseSubmitEvidenceRequest({ ...base, self_verdict: true }, userId).selfVerdict, true);
-  assertEquals(parseSubmitEvidenceRequest({ ...base, self_verdict: false }, userId).selfVerdict, false);
-  // 명시적 null은 "자기 판정이 없는 길"과 같다.
-  assertEquals(parseSubmitEvidenceRequest({ ...base, self_verdict: null }, userId).selfVerdict, null);
-
-  // 불린이 아니면 거부한다. 조용히 null로 바꾸면 판정이 사라진 채로 제출이 접수된다.
-  assertThrows(() => parseSubmitEvidenceRequest({ ...base, self_verdict: 'true' }, userId), ValidationError);
-  assertThrows(() => parseSubmitEvidenceRequest({ ...base, self_verdict: 1 }, userId), ValidationError);
+Deno.test('증거 제출 요청은 자기 판정 값을 받지 않는다 (bot-redefine E0)', () => {
+  // 연습 대결의 "내가 판정"(ⓑ)은 사라졌다. 옛 앱이 self_verdict를 실어 보내도 읽지 않고,
+  // 서버(accept_submission 4인자)로 넘기지도 않는다 — 결과 객체에 그 키가 없다.
+  const request = parseSubmitEvidenceRequest(
+    {
+      battle_id: battleId,
+      object_path: `${battleId}/${userId}/photo.jpg`,
+      captured_at: '2026-09-16T01:02:03.000Z',
+      self_verdict: true,
+    },
+    userId,
+  );
+  assertEquals(Object.keys(request).sort(), ['battleId', 'capturedAt', 'objectPath']);
 });
 
 Deno.test('최소 기준 판정 응답은 합격 여부와 60자 이내 사유를 요구한다', () => {

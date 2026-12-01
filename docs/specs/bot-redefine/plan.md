@@ -120,6 +120,14 @@
    - Q1 = 셋 다 → 그대로 둔다.
    - 어느 경우든 `supabase migration list`로 원격·로컬 이력이 어긋나지 않는지 본다.
 2. **E0**: `supabase functions deploy submit-evidence` — 어느 상태에서든 먼저 배포해도 사람 대결 제출이 끊기지 않는다.
+2b. **롤백 드라이런 — M1·M2를 push하기 전에 반드시 먼저**(리뷰 경고 1·2): `supabase/tests/dry_run_solo_migrations.sh`.
+   `begin;` + M1 + M2 + 규칙 스모크, 그리고 `begin;` + M1 + M2 + **가짜 봇전 한 판**(봇 제출 행·판정·알림·치운 기록·
+   AI 잡·기준 증서까지) + M3 + 삭제 확인 + 흐름 스모크를 원격에서 한 트랜잭션씩 돌리고 스모크 끝의 예외로 전부
+   되돌린다. 원격의 2차 적용 상태(없음/A/A+B/A+B+C)를 그대로 둔 채 돌고, 봇 구조가 이미 없으면 가짜 봇전을 건너뛴다.
+   **통과 기준**: 1) 마지막 줄 `SMOKE RESULT ok=true` 2) NOTICE `DRYRUN M3 CHECK ok=true` + 마지막 줄 `SMOKE RESULT ok=true`.
+   M3 NOTICE의 봇전 판 수는 "원격 실제 수 + 1"이다. 실패하면 push하지 않고 메인 세션에 출력을 넘긴다.
+   도는 동안 battles에 배타 잠금이 잡히므로 오너가 다른 기기로 앱을 쓰는 중에는 돌리지 않는다.
+   이 뒤의 단계별 push는 "이미 한 번 실행된 SQL"을 커밋하는 일이 된다.
 3. **M1**: M2·M3 파일을 폴더 밖으로 → `supabase db push --dry-run`(M1 하나) → `supabase db push`
    → `supabase db query --linked -f supabase/tests/solo_challenge_rules.sql`(마지막 줄이 롤백 예외 + `OK` 목록).
 4. **M2 → E1을 한 작업 세션에서 이어 한다**(M2와 E1 사이에는 혼자 도전 사진을 낼 수 없다):
@@ -134,6 +142,30 @@
    where o.bucket_id = 'battle_evidence'
      and split_part(o.name, '/', 1) in (select id::text from public.battles where is_bot)
    order by 1;
+   ```
+6c. **M3 전 기록 남기기(리뷰 경고 3·제안 3) — 읽기 전용, 결과를 메인 세션에 보관한다.** M3는 봇전 점수를
+   되돌릴 수 있는 유일한 자료(`battle_participants.score_delta_applied`)까지 지운다. **M3 뒤에는 결정 필요 1을 바꿀 수
+   없다** — Q2 > 0이면 이 결과를 들고 오너에게 결정 필요 1을 먼저 확인받는다. `db push`가 NOTICE를 보여 주지 않을 수
+   있으므로 지울 행 수도 여기서 센다.
+   ```sql
+   -- 봇전 점수 반영 합계(사용자별) 백업
+   select p.user_id, sum(coalesce(p.score_delta_applied, 0)) as bot_score_sum, count(*) as bot_battles
+   from public.battle_participants p
+   join public.battles b on b.id = p.battle_id
+   where b.is_bot and p.user_id <> '00000000-0000-0000-0000-00000000b07b'
+   group by p.user_id order by 1;
+   -- M3가 지울 행 수(테이블별)
+   with ids as (select id from public.battles where is_bot)
+   select
+     (select count(*) from ids) as battles,
+     (select count(*) from public.battle_participants where battle_id in (select id from ids)) as participants,
+     (select count(*) from public.battle_submissions where battle_id in (select id from ids)) as submissions,
+     (select count(*) from public.battle_judgments where battle_id in (select id from ids)) as judgments,
+     (select count(*) from public.notification_outbox where battle_id in (select id from ids)) as outbox,
+     (select count(*) from public.notification_dismissals d join public.notification_outbox o on o.id = d.notification_id
+       where o.battle_id in (select id from ids)) as dismissals,
+     (select count(*) from public.ai_judgment_jobs where battle_id in (select id from ids)) as jobs,
+     (select count(*) from public.criteria_checks where battle_id in (select id from ids)) as checks;
    ```
 7. **M3**: M3를 폴더로 → dry-run(M3 하나) → push. 출력의 `NOTICE`(테이블별 지운 행 수)를 메인 세션에 남긴다.
    → 흐름 스모크 다시(#24가 통과로 바뀐다).
@@ -174,6 +206,9 @@
 ---
 
 ## 결정 필요
+
+> 2026-12-01 리뷰 경고 3: 결정 필요 1은 **M3 전에** 받아야 한다(M3가 되돌릴 자료를 지운다). 위 6c의 백업 질의로
+> 사용자별 합계를 남겨 두면 결정을 미룰 수 있다.
 
 1. **봇전으로 반영된 점수(±1)를 되돌리지 않는다 — 근거는 spec P0-4**("이미 쌓인 봇전 기록은 그대로 두고, 그때 반영된 점수를
    되돌리지 않는다"). 다만 그 문장은 **기록이 남는다는 전제**에서 쓰였고, 오너 결정 A로 기록이 지워지면 **설명할 기록이 없는
@@ -271,3 +306,18 @@
   **구문만** 검사해 오류 0. 스모크의 기대값(특히 `storage_*` — Supabase storage 내부 트리거에 따라 `error:`로 나올 수
   있다)은 원격에서 처음 확인된다.
 - 릴리스 빌드: **하지 않았다**(Android SDK 없음). 오너 PC 몫.
+
+### 리뷰(`review.md`, 차단 0·경고 6·제안 5) 반영 — 2026-12-01
+
+| 항목 | 반영 |
+|---|---|
+| 경고 1·2 | `supabase/tests/dry_run_solo_migrations.sh` + `dry_run_fake_bot_battle.sql` + `dry_run_m3_check.sql`. 원격 적용 순서 2b(M1·M2 push 전) |
+| 경고 3 | 코드는 고치지 않았다. 원격 적용 순서 6c(점수 합계 백업 + 지울 행 수, M3 전 읽기 전용), 결정 필요 머리에 "M3 전에" |
+| 경고 4 | CLAUDE.md·TODO_BACKLOG.md는 메인 세션 몫(손대지 않았다) |
+| 경고 5 | `soloLeftAmount`가 `formatRemaining`을 쓴다(1분 미만은 초), 날짜·요일·오전/오후 문구는 `AppStrings.soloDeadlineDate` |
+| 경고 6 | 결과 배너 tone은 `soloPhaseOf` 단계로, 다시 걸기는 `canReplaySolo`로 |
+| 제안 1 | M2 머리말에 "E0 먼저 배포"와 "커밋 전 드라이런" |
+| 제안 2 | `get_solo_setup`: 로그인 가드 뒤에서 `solo_daily_limit()`을 부른다 |
+| 제안 3 | 6c의 지울 행 수 질의(NOTICE에만 기대지 않는다) |
+| 제안 4 | M3 선별을 `where is_bot`만으로 — 봇을 가리키는 비봇전 행은 손상 검사가 잡아 멈춘다 |
+| 제안 5 | M3 끝에 `nickname_words` 주석을 봇 테이블 언급 없이 다시 쓴다(주석만이라 `assert_nickname_pool_valid()` 불필요). 예약어 `연습봇`의 근거 문장은 별명 표를 바꾸는 다음 마이그레이션 몫 — 메인 세션이 TODO_BACKLOG 45번 줄 정리와 묶는다 |

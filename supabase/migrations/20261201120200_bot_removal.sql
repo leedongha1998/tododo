@@ -10,8 +10,10 @@
 -- storage.objects의 SQL 직접 삭제를 막으므로 이 파일은 사진 파일을 지우지 못한다 - 지운 행 수와 함께
 -- 사진은 Storage API로 따로 지운다(6b 고아 질의로 사후에도 찾을 수 있다).
 --
--- ** 점수(봇전 ±1)는 되돌리지 않는다 ** - spec P0-4 "그때 반영된 점수를 되돌리지 않는다". 하한 0 때문에
--- 정확히 되돌릴 수도 없다(하한에 걸려 깎이지 않은 만큼이 있다). plan.md 결정 필요 1.
+-- ** 점수(봇전 ±1)는 되돌린다 ** (2026-12-01 오너 결정, plan.md 결정 필요 1). 기록을 지우면 그 점수를 설명할
+-- 근거가 사라지므로 점수도 봇전 이전으로 돌린다. 되돌리는 양은 각 판에 ** 실제로 반영된 ** 값
+-- (`battle_participants.score_delta_applied`, 하한에 걸렸으면 그만큼 작게 기록돼 있다)의 사용자별 합이고,
+-- 결과에도 하한 0을 건다. 승/패/무 전적은 봇전과 섞인 적이 없어 손대지 않는다.
 --
 -- ## 어느 상태에서 시작해도 같은 끝에 닿는다 (design §9.2)
 -- 2차 마이그레이션(20261127120000/100/200)이 원격에 없음/A/A+B/A+B+C 어느 쪽이어도 같은 끝이다:
@@ -39,6 +41,7 @@ declare
   v_jobs integer;
   v_checks integer;
   v_battles_deleted integer;
+  v_scores_restored integer;
 begin
   -- 봇전 = is_bot 하나로 고른다(상태와 무관하게 전부 - 진행 중이던 판은 M2가 이미 cancelled로 닫았다).
   -- opponent_id = 봇이면서 is_bot이 아닌 행은 여기서 고르지 않는다 - battles_bot_opponent_check가 막아 생길
@@ -48,6 +51,21 @@ begin
   where is_bot;
 
   v_battles := coalesce(array_length(v_ids, 1), 0);
+
+  -- 점수 되돌리기(오너 결정): 지우기 전에, 봇전으로 반영된 점수의 사용자별 합을 뺀다.
+  update public.player_stats s
+     set score = greatest(0, s.score - t.bot_sum)
+    from (
+      select p.user_id, sum(p.score_delta_applied) as bot_sum
+      from public.battle_participants p
+      where p.battle_id = any (v_ids)
+        and p.user_id is distinct from v_bot
+        and p.score_delta_applied is not null
+      group by p.user_id
+    ) t
+   where s.user_id = t.user_id
+     and t.bot_sum <> 0;
+  get diagnostics v_scores_restored = row_count;
 
   delete from public.notification_dismissals d
   using public.notification_outbox o
@@ -78,9 +96,9 @@ begin
   raise notice 'bot-redefine M3: 과거 봇전 % 판을 지웠다 (battles %, battle_participants %, '
                'battle_submissions %, battle_judgments %, notification_outbox %, '
                'notification_dismissals %, ai_judgment_jobs %, criteria_checks %). '
-               '반영된 점수는 되돌리지 않았다.',
+               '봇전 점수를 사용자 %명에게서 되돌렸다.',
     v_battles, v_battles_deleted, v_participants, v_submissions, v_judgments, v_outbox,
-    v_dismissals, v_jobs, v_checks;
+    v_dismissals, v_jobs, v_checks, v_scores_restored;
 
   -- 봇을 가리키는 것이 남았으면 사람 대결 쪽 데이터 손상이다. 봇 프로필 삭제가 cascade로 그 행을
   -- 지우기 전에 멈춘다(트랜잭션 전체가 되돌아간다 - 위 삭제도 함께).

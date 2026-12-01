@@ -152,11 +152,23 @@ export const checkResponseSchema = {
   required: ['provable'],
 };
 
+/// 기준 생성 차단의 갈래(proof-action design 원칙 2). **Edge 안의 값이다** - 앱 응답 키로 내보내지 않는다.
+/// 앱은 같은 사실을 응답 모양(차단 + 품질전 + min_criteria 있음)에서 다시 읽는다.
+///   - no_scene     : 찍을 장면이 없다. 두 목록이 비어 있다.
+///   - quality_only : (품질전만) 장면은 있는데 우열을 가를 요소가 없다. min_criteria에 장면이 남는다.
+export type GenerationBlockKind = 'no_scene' | 'quality_only';
+
 export interface GenerationResult {
   provable: boolean;
   blockReason: string | null;
   minCriteria: string[];
   superiorityCriteria: string[] | null;
+  /// provable이면 null.
+  blockKind: GenerationBlockKind | null;
+}
+
+function isEmptyOrMissing(value: unknown): boolean {
+  return value === undefined || value === null || (Array.isArray(value) && value.length === 0);
 }
 
 function parseBlockReason(value: unknown): string {
@@ -181,13 +193,25 @@ export function parseGenerationResponse(value: unknown, type: BattleType): Gener
   }
 
   if (!raw.provable) {
-    // 차단이면 두 목록은 비어 있고 사유만 온다.
-    return {
-      provable: false,
-      blockReason: parseBlockReason(raw.block_reason),
-      minCriteria: [],
-      superiorityCriteria: null,
-    };
+    const blockReason = parseBlockReason(raw.block_reason);
+
+    // 속도전(혼자 도전 포함)에는 "품질전만 불가"가 없다. 무엇이 실려 와도 비운다(p1부터의 관대함).
+    if (type === 'speed' || isEmptyOrMissing(raw.min_criteria)) {
+      if (type === 'quality' && !isEmptyOrMissing(raw.superiority_criteria)) {
+        // 장면이 없다면서 우열 기준을 냈다 - 자기모순. 아래 quality_only의 같은 검사와 짝이다.
+        throw new ValidationError('차단 응답에 우열 기준이 들어 있습니다.');
+      }
+      return { provable: false, blockReason, minCriteria: [], superiorityCriteria: null, blockKind: 'no_scene' };
+    }
+
+    // 품질전만 불가: 장면(최소 기준)은 있고 우열 요소가 없다. 우열 기준을 냈다면 자기모순이라 AI 실패로 본다
+    // (한도에 세지 않는다). 장면 목록은 통과 응답과 같은 모양 규칙(1~5개, 각 1~100자)을 지켜야 한다 -
+    // 이 목록이 증서·캐시에 그대로 실린다.
+    if (!isEmptyOrMissing(raw.superiority_criteria)) {
+      throw new ValidationError('우열 요소가 없다는 차단 응답에 우열 기준이 들어 있습니다.');
+    }
+    const minCriteria = validateCriteriaList(raw.min_criteria, '최소 기준');
+    return { provable: false, blockReason, minCriteria, superiorityCriteria: null, blockKind: 'quality_only' };
   }
 
   const minCriteria = validateCriteriaList(raw.min_criteria, '최소 기준');
@@ -198,7 +222,7 @@ export function parseGenerationResponse(value: unknown, type: BattleType): Gener
     throw new ValidationError('속도전 응답에 우열 기준이 들어 있습니다.');
   }
 
-  return { provable: true, blockReason: null, minCriteria, superiorityCriteria };
+  return { provable: true, blockReason: null, minCriteria, superiorityCriteria, blockKind: null };
 }
 
 export interface CheckResult {

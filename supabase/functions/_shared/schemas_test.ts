@@ -229,6 +229,7 @@ Deno.test('생성 응답: 품질전은 두 목록, 속도전은 최소 기준만
   }, 'quality');
   assertEquals(quality.minCriteria.length, 1);
   assertEquals(quality.superiorityCriteria?.length, 2);
+  assertEquals(quality.blockKind, null);
 
   const speed = parseGenerationResponse({
     provable: true,
@@ -248,15 +249,24 @@ Deno.test('생성 응답: 품질전은 두 목록, 속도전은 최소 기준만
   );
 });
 
-Deno.test('차단 응답은 사유가 있어야 하고 기준 목록은 비워 둔다', () => {
+Deno.test('찍을 장면이 없는 차단은 사유가 있어야 하고 기준 목록을 비워 둔다', () => {
+  // proof-action: "기준 목록을 비워 둔다"는 이제 **찍을 장면 없음** 갈래에서만 참이다
+  // (품질전만 불가는 장면을 남긴다 - 아래 테스트).
   const blocked = parseGenerationResponse({
     provable: false,
-    block_reason: '사진으로 확인할 수 없는 미션이에요',
+    block_reason: '하지 않은 일은 찍을 장면이 없어요',
     min_criteria: [],
   }, 'quality');
   assertEquals(blocked.provable, false);
   assertEquals(blocked.minCriteria, []);
   assertEquals(blocked.superiorityCriteria, null);
+  assertEquals(blocked.blockKind, 'no_scene');
+
+  // min_criteria가 아예 없어도 같은 갈래다.
+  assertEquals(
+    parseGenerationResponse({ provable: false, block_reason: '장면이 없어요' }, 'quality').blockKind,
+    'no_scene',
+  );
 
   // 사유가 없거나 너무 길면 실패로 본다.
   assertThrows(() => parseGenerationResponse({ provable: false, min_criteria: [] }, 'speed'), ValidationError);
@@ -264,6 +274,92 @@ Deno.test('차단 응답은 사유가 있어야 하고 기준 목록은 비워 �
     () => parseGenerationResponse({ provable: false, block_reason: '가'.repeat(61), min_criteria: [] }, 'speed'),
     ValidationError,
   );
+});
+
+// ── proof-action: 차단의 두 갈래(design API 계약 2) ──────────────────────────────────────────
+
+Deno.test('품질전 차단에 장면이 실려 오면 품질전만 불가이고 장면을 남긴다', () => {
+  const result = parseGenerationResponse({
+    provable: false,
+    block_reason: '기상 장면으로는 더 잘 일어났는지 가를 수 없어요',
+    min_criteria: ['열려 있는 창문과 바깥 풍경이 보인다', ' 개어 놓은 이불이 보인다 '],
+    superiority_criteria: null,
+  }, 'quality');
+
+  assertEquals(result.provable, false);
+  assertEquals(result.blockKind, 'quality_only');
+  // 통과 응답과 같은 다듬기(앞뒤 공백 제거)를 거쳐 그대로 증서·캐시에 실린다.
+  assertEquals(result.minCriteria, ['열려 있는 창문과 바깥 풍경이 보인다', '개어 놓은 이불이 보인다']);
+  assertEquals(result.superiorityCriteria, null);
+  assertEquals(result.blockReason, '기상 장면으로는 더 잘 일어났는지 가를 수 없어요');
+
+  // 우열 기준이 빈 배열이면 "없다"와 같다.
+  assertEquals(
+    parseGenerationResponse({
+      provable: false,
+      block_reason: '가를 차이가 없어요',
+      min_criteria: ['방석 위에 앉은 무릎이 보인다'],
+      superiority_criteria: [],
+    }, 'quality').blockKind,
+    'quality_only',
+  );
+});
+
+Deno.test('품질전 차단에 우열 기준이 들어 있으면 자기모순이라 AI 실패다', () => {
+  // 장면이 있는 경우와 없는 경우 모두.
+  assertThrows(
+    () =>
+      parseGenerationResponse({
+        provable: false,
+        block_reason: '가를 차이가 없어요',
+        min_criteria: ['창문이 열려 있다'],
+        superiority_criteria: ['창문이 더 크게 열려 있다'],
+      }, 'quality'),
+    ValidationError,
+  );
+  assertThrows(
+    () =>
+      parseGenerationResponse({
+        provable: false,
+        block_reason: '찍을 장면이 없어요',
+        min_criteria: [],
+        superiority_criteria: ['더 많이 참았다'],
+      }, 'quality'),
+    ValidationError,
+  );
+});
+
+Deno.test('품질전만 불가의 장면 목록도 통과 응답과 같은 모양 규칙을 지킨다', () => {
+  const base = { provable: false, block_reason: '가를 차이가 없어요', superiority_criteria: null };
+  assertThrows(
+    () => parseGenerationResponse({ ...base, min_criteria: Array(6).fill('창문이 열려 있다') }, 'quality'),
+    ValidationError,
+  );
+  assertThrows(
+    () => parseGenerationResponse({ ...base, min_criteria: ['가'.repeat(101)] }, 'quality'),
+    ValidationError,
+  );
+  assertThrows(
+    () => parseGenerationResponse({ ...base, min_criteria: ['창문', '  '] }, 'quality'),
+    ValidationError,
+  );
+  assertThrows(
+    () => parseGenerationResponse({ ...base, min_criteria: '창문이 열려 있다' }, 'quality'),
+    ValidationError,
+  );
+});
+
+Deno.test('속도전 차단은 무엇이 실려 와도 목록을 비우고 찍을 장면 없음이다', () => {
+  // 혼자 도전도 speed로 요청하므로 "품질전만 불가"가 나올 수 없다.
+  const result = parseGenerationResponse({
+    provable: false,
+    block_reason: '찍을 장면이 없어요',
+    min_criteria: ['창문이 열려 있다'],
+    superiority_criteria: ['더 크게 열려 있다'],
+  }, 'speed');
+  assertEquals(result.blockKind, 'no_scene');
+  assertEquals(result.minCriteria, []);
+  assertEquals(result.superiorityCriteria, null);
 });
 
 Deno.test('검사 응답은 provable과 사유만 본다', () => {

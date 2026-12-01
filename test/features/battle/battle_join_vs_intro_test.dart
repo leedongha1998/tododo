@@ -245,6 +245,7 @@ Future<void> _pumpRecruits(
         authRepositoryProvider.overrideWithValue(_SignedInAuthRepository()),
         vsIntroSeenStoreProvider.overrideWithValue(store),
         myProfileProvider.overrideWith((ref) async => const Profile(id: 'me', displayName: '민지')),
+        mySoloSummariesProvider.overrideWith((ref) async => const []),
         myBattlesProvider.overrideWith((ref) async => const []),
         ...pushOverrides(messaging: messaging, repository: pushRepository),
       ],

@@ -252,6 +252,7 @@ Widget _app(
       todoRepositoryProvider.overrideWithValue(repository),
       authRepositoryProvider.overrideWithValue(_SignedInAuthRepository()),
       todosProvider.overrideWith((ref) async => todos),
+      mySoloSummariesProvider.overrideWith((ref) async => const []),
       myBattlesProvider.overrideWith((ref) async => const []),
       // 기한을 정하면 알림 권한을 묻고 꺼짐 안내를 그리므로 알림 쪽도 가짜로 바꾼다.
       // 기본값은 "권한 있음"이라 아무 안내도 그려지지 않는다.

@@ -4,7 +4,9 @@ import '../../../core/supabase/supabase_init.dart';
 import '../data/nickname_state.dart';
 import '../data/player_stats.dart';
 import '../data/profile_repository.dart';
+import '../../battle/domain/battle_providers.dart';
 import 'battle_record.dart';
+import 'solo_record.dart';
 
 final profileRepositoryProvider = Provider<ProfileRepository>((ref) {
   return ProfileRepository(supabase);
@@ -33,7 +35,8 @@ final myPlayerStatsProvider = FutureProvider.autoDispose<PlayerStats>((ref) {
 final battleRecordsProvider = FutureProvider.autoDispose<List<BattleRecord>>((ref) async {
   final repo = ref.watch(profileRepositoryProvider);
   final myId = supabase.auth.currentUser!.id;
-  final battles = await repo.fetchCompletedBattles();
+  // 혼자 도전은 상대가 없어 이 목록(상대 이름·승패 라벨)에 들지 않는다 — soloRecordsProvider가 따로 읽는다.
+  final battles = (await repo.fetchCompletedBattles()).where((b) => !b.isSolo).toList();
   final otherIds = battles.map((b) => b.creatorId == myId ? b.opponentId! : b.creatorId);
   final names = await repo.fetchDisplayNames(otherIds);
   // 결과 라벨은 서버가 적어 둔 outcome에서 나온다. 목록을 보고 승패를 다시 정하지 않는다.
@@ -50,4 +53,17 @@ final battleRecordsProvider = FutureProvider.autoDispose<List<BattleRecord>>((re
       })
       .whereType<BattleRecord>()
       .toList();
+});
+
+/// 지난 혼자 도전(지킴·못 지킴·무효). 기록 화면이 사람 대결 기록과 시간순으로 함께 그리되 줄 모양은 따로다.
+final soloRecordsProvider = FutureProvider.autoDispose<List<SoloRecord>>((ref) async {
+  final battles = (await ref.watch(profileRepositoryProvider).fetchCompletedBattles())
+      .where((b) => b.isSolo)
+      .toList();
+  final solos = await ref.watch(battleRepositoryProvider).fetchSoloChallenges(battles.map((b) => b.id));
+  return [
+    for (final battle in battles)
+      if (solos.where((s) => s.battleId == battle.id).firstOrNull case final solo?)
+        SoloRecord(battle: battle, solo: solo),
+  ];
 });

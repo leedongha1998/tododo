@@ -120,6 +120,7 @@ Future<void> _pumpProfile(
         profileRepositoryProvider.overrideWithValue(repo),
         myAiConsentProvider.overrideWith((ref) async => null),
         myPlayerStatsProvider.overrideWith((ref) async => PlayerStats.empty),
+        soloRecordsProvider.overrideWith((ref) async => const []),
         battleRecordsProvider.overrideWith((ref) async => <BattleRecord>[]),
       ],
       child: const MaterialApp(home: ProfileScreen()),

@@ -552,6 +552,7 @@ Widget _app(TodoRepository repository) {
       todosProvider.overrideWith((ref) {
         return ref.watch(todoRepositoryProvider).fetchTodos('me');
       }),
+      mySoloSummariesProvider.overrideWith((ref) async => const []),
       myBattlesProvider.overrideWith((ref) async => const []),
       ...pushOverrides(),
       ...dueAlarmOverrides(),

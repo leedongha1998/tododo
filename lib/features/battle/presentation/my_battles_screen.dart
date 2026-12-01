@@ -18,6 +18,8 @@ import 'battle_chips.dart';
 import 'battle_summary_list.dart';
 import 'edit_recruit_criteria_screen.dart';
 import 'solo_start_screen.dart';
+import 'solo_summary_card.dart';
+import '../domain/solo_summary.dart';
 
 /// `내 대결` 탭. "내가 지금 걸어 둔 것 전부"가 모이는 자리다.
 ///
@@ -82,6 +84,8 @@ class MyBattlesScreen extends ConsumerWidget {
     final battlesAsync = ref.watch(myBattlesProvider);
     final recruitsAsync = ref.watch(myRecruitsProvider);
     final recruits = recruitsAsync.value ?? const <Battle>[];
+    final solosAsync = ref.watch(mySoloSummariesProvider);
+    final hasSolos = solosAsync.value?.isNotEmpty ?? false;
 
     return Scaffold(
       appBar: AppBar(
@@ -94,6 +98,7 @@ class MyBattlesScreen extends ConsumerWidget {
         onRefresh: () async {
           ref.invalidate(myRecruitsProvider);
           ref.invalidate(myLimitsProvider);
+          ref.invalidate(mySoloSummariesProvider);
           final refreshed = ref.refresh(myBattlesProvider.future);
           try {
             await refreshed;
@@ -108,7 +113,8 @@ class MyBattlesScreen extends ConsumerWidget {
           padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
           children: [
             ..._buildRecruitSection(context, ref, recruitsAsync),
-            ..._buildBattleSection(context, ref, battlesAsync, recruits),
+            ..._buildSoloSection(context, ref, solosAsync),
+            ..._buildBattleSection(context, ref, battlesAsync, recruits, hasSolos: hasSolos),
           ],
         ),
       ),
@@ -179,12 +185,45 @@ class MyBattlesScreen extends ConsumerWidget {
   /// 않았다). 모집 구역에만 이름이 있으면 나머지가 "그 밖의 것"으로 읽힌다. 다만 대결도 모집도
   /// 없는 첫 화면에는 두지 않는다 — 그 자리는 소개 블록과 "찾기로 가기"가 말하는 자리이고,
   /// 빈 목록에 이름을 붙이면 없는 것을 가리키는 머리글이 된다.
+  /// 진행 중인 혼자 도전. 0건이면 구역이 없다. 실패는 숨기지 않고 다시 시도를 둔다.
+  List<Widget> _buildSoloSection(
+    BuildContext context,
+    WidgetRef ref,
+    AsyncValue<List<SoloSummary>> solosAsync,
+  ) {
+    if (solosAsync.hasError) {
+      debugPrint('mySoloSummariesProvider error: ${solosAsync.error}');
+      return [
+        _sectionHeader(context, AppStrings.soloEntryTitle),
+        StatusMessage.error(
+          message: AppStrings.soloLoadFailed,
+          action: TextButton(
+            onPressed: () => ref.invalidate(mySoloSummariesProvider),
+            child: const KeepWordsText(AppStrings.retry),
+          ),
+        ),
+        const SizedBox(height: 24),
+      ];
+    }
+    final solos = solosAsync.value;
+    if (solos == null || solos.isEmpty) return const [];
+    return [
+      _sectionHeader(context, AppStrings.soloEntryTitle),
+      for (var i = 0; i < solos.length; i++) ...[
+        if (i > 0) const SizedBox(height: 12),
+        SoloSummaryCard(summary: solos[i]),
+      ],
+      const SizedBox(height: 24),
+    ];
+  }
+
   List<Widget> _buildBattleSection(
     BuildContext context,
     WidgetRef ref,
     AsyncValue<List<BattleSummary>> battlesAsync,
-    List<Battle> recruits,
-  ) {
+    List<Battle> recruits, {
+    required bool hasSolos,
+  }) {
     return [
       battlesAsync.when(
         data: (summaries) {
@@ -200,7 +239,7 @@ class MyBattlesScreen extends ConsumerWidget {
           // 모집 1건이 있으면 "비었다"가 아니다. 그 구역이 이미 "기다리는 중"을 말하고 있으므로
           // 찾기 탭으로 보내는 버튼을 두 번 권하지 않는다. 머리글은 둔다 — 한 줄짜리 안내가
           // 무엇에 대한 말인지를 머리글이 말한다.
-          if (recruits.isNotEmpty) {
+          if (recruits.isNotEmpty || hasSolos) {
             return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [

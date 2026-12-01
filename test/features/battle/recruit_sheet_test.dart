@@ -263,6 +263,7 @@ Future<ProviderContainer> _pumpSheet(
         (ref) async => AiConsent(version: '2026-09-14', consentedAt: DateTime(2026, 9, 16)),
       ),
       myProfileProvider.overrideWith((ref) async => const Profile(id: 'me', displayName: '민지')),
+      mySoloSummariesProvider.overrideWith((ref) async => const []),
       myBattlesProvider.overrideWith((ref) async => const []),
     ],
   );

@@ -74,6 +74,7 @@ Widget _app(TodoWidgetNoticeStore store) {
           ),
         ],
       ),
+      mySoloSummariesProvider.overrideWith((ref) async => const []),
       myBattlesProvider.overrideWith((ref) async => const []),
       todoWidgetNoticeStoreProvider.overrideWithValue(store),
       ...pushOverrides(),

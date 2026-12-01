@@ -324,6 +324,7 @@ void main() {
         overrides: [
           ...notificationOverrides,
           todosProvider.overrideWith((ref) async => const <Todo>[]),
+          mySoloSummariesProvider.overrideWith((ref) async => const []),
           myBattlesProvider.overrideWith((ref) async => const []),
         ],
         child: const MaterialApp(home: TodoListScreen()),
@@ -345,6 +346,7 @@ void main() {
         overrides: [
           ...notificationOverrides,
           todosProvider.overrideWith((ref) async => todos),
+          mySoloSummariesProvider.overrideWith((ref) async => const []),
           myBattlesProvider.overrideWith((ref) async => const []),
         ],
         child: const MaterialApp(home: TodoListScreen()),
@@ -393,6 +395,7 @@ void main() {
         overrides: [
           ...notificationOverrides,
           todosProvider.overrideWith((ref) async => todos),
+          mySoloSummariesProvider.overrideWith((ref) async => const []),
           myBattlesProvider.overrideWith((ref) async => const []),
         ],
         child: const MaterialApp(home: TodoListScreen()),
@@ -436,6 +439,7 @@ void main() {
         overrides: [
           ...notificationOverrides,
           todosProvider.overrideWith((ref) async => todos),
+          mySoloSummariesProvider.overrideWith((ref) async => const []),
           myBattlesProvider.overrideWith((ref) async => const []),
         ],
         child: const MaterialApp(home: TodoListScreen()),
@@ -463,6 +467,7 @@ void main() {
             todosProvider.overrideWith(
               (ref) async => [Todo(id: '1', title: title, isDone: false, createdAt: DateTime(2026, 11, 8))],
             ),
+            mySoloSummariesProvider.overrideWith((ref) async => const []),
             myBattlesProvider.overrideWith((ref) async => const []),
           ],
           child: MaterialApp(theme: AppTheme.light, home: const TodoListScreen()),
@@ -498,6 +503,7 @@ void main() {
           todosProvider.overrideWith(
             (ref) async => [Todo(id: '1', title: title, isDone: false, createdAt: DateTime(2026, 11, 8))],
           ),
+          mySoloSummariesProvider.overrideWith((ref) async => const []),
           myBattlesProvider.overrideWith((ref) async => const []),
         ],
         child: MaterialApp(theme: AppTheme.light, home: const TodoListScreen()),
@@ -547,6 +553,7 @@ void main() {
         overrides: [
           ...notificationOverrides,
           todosProvider.overrideWith((ref) async => todos),
+          mySoloSummariesProvider.overrideWith((ref) async => const []),
           myBattlesProvider.overrideWith((ref) async => const []),
         ],
         child: MaterialApp(theme: AppTheme.light, home: const TodoListScreen()),
@@ -583,6 +590,7 @@ void main() {
     ];
     final overrides = [
       todosProvider.overrideWith((ref) async => todos),
+      mySoloSummariesProvider.overrideWith((ref) async => const []),
       myBattlesProvider.overrideWith(
         (ref) async => [BattleSummary(battle: battle, otherPartyName: '친구')],
       ),
@@ -618,6 +626,7 @@ void main() {
         overrides: [
           ...notificationOverrides,
           todosProvider.overrideWith((ref) async => []),
+          mySoloSummariesProvider.overrideWith((ref) async => const []),
           myBattlesProvider.overrideWith((ref) async => []),
           myRecruitsProvider.overrideWith((ref) async => []),
           // 찾기 탭의 모집 피드와 한도는 repository를 통해 읽는다(목록 provider override는 없다).
@@ -626,6 +635,7 @@ void main() {
           myAiConsentProvider.overrideWith((ref) async => null),
           myProfileProvider.overrideWith((ref) async => const Profile(id: 'me', displayName: '나')),
           myPlayerStatsProvider.overrideWith((ref) async => _testStats),
+          soloRecordsProvider.overrideWith((ref) async => const []),
           battleRecordsProvider.overrideWith((ref) async => []),
         ...pushOverrides(),
         // 본 화면이 뜨면 홈 화면 위젯 캐시를 발행한다. 가짜로 바꾸지 않으면 플러그인이 없어
@@ -650,12 +660,14 @@ void main() {
         overrides: [
           ...notificationOverrides,
           todosProvider.overrideWith((ref) async => []),
+          mySoloSummariesProvider.overrideWith((ref) async => const []),
           myBattlesProvider.overrideWith((ref) async => []),
           myRecruitsProvider.overrideWith((ref) async => []),
           battleRepositoryProvider.overrideWithValue(_FakeBattleRepository()),
           myAiConsentProvider.overrideWith((ref) async => null),
           myProfileProvider.overrideWith((ref) async => const Profile(id: 'me', displayName: '나')),
           myPlayerStatsProvider.overrideWith((ref) async => _testStats),
+          soloRecordsProvider.overrideWith((ref) async => const []),
           battleRecordsProvider.overrideWith((ref) async => []),
           ...pushOverrides(),
           ...todoWidgetOverrides(),
@@ -924,6 +936,7 @@ void main() {
           myAiConsentProvider.overrideWith((ref) async => null),
           myProfileProvider.overrideWith((ref) async => const Profile(id: 'me', displayName: '나')),
           myPlayerStatsProvider.overrideWith((ref) async => _testStats),
+          soloRecordsProvider.overrideWith((ref) async => const []),
           battleRecordsProvider.overrideWith(
             (ref) async => [
               BattleRecord(
@@ -987,6 +1000,7 @@ void main() {
           myAiConsentProvider.overrideWith((ref) async => null),
           myProfileProvider.overrideWith((ref) async => const Profile(id: 'me', displayName: '나')),
           myPlayerStatsProvider.overrideWith((ref) async => _testStats),
+          soloRecordsProvider.overrideWith((ref) async => const []),
           battleRecordsProvider.overrideWith(
             (ref) async => [
               BattleRecord(
@@ -1027,6 +1041,7 @@ void main() {
           myAiConsentProvider.overrideWith((ref) async => null),
           myProfileProvider.overrideWith((ref) async => const Profile(id: 'me', displayName: '나')),
           myPlayerStatsProvider.overrideWith((ref) async => _testStats),
+          soloRecordsProvider.overrideWith((ref) async => const []),
           battleRecordsProvider.overrideWith((ref) async => <BattleRecord>[]),
         ...pushOverrides(),
         ],
@@ -1186,6 +1201,7 @@ void main() {
         overrides: [
           ...notificationOverrides,
           todosProvider.overrideWith((ref) async => []),
+          mySoloSummariesProvider.overrideWith((ref) async => const []),
           myBattlesProvider.overrideWith((ref) async => []),
           myRecruitsProvider.overrideWith((ref) async => []),
           battleRepositoryProvider.overrideWithValue(_FakeBattleRepository()),
@@ -1194,6 +1210,7 @@ void main() {
             (ref) async => const Profile(id: 'me', displayName: '나'),
           ),
           myPlayerStatsProvider.overrideWith((ref) async => _testStats),
+          soloRecordsProvider.overrideWith((ref) async => const []),
           battleRecordsProvider.overrideWith((ref) async => []),
         ...pushOverrides(),
         ...todoWidgetOverrides(),
@@ -1451,6 +1468,7 @@ Future<void> _pumpMainShellForWidgetCache(
         if (error != null) throw error;
         return todos;
       }),
+      mySoloSummariesProvider.overrideWith((ref) async => const []),
       myBattlesProvider.overrideWith((ref) async => []),
       myRecruitsProvider.overrideWith((ref) async => []),
       battleRepositoryProvider.overrideWithValue(_FakeBattleRepository()),
@@ -1459,6 +1477,7 @@ Future<void> _pumpMainShellForWidgetCache(
         (ref) async => const Profile(id: 'me', displayName: '나'),
       ),
       myPlayerStatsProvider.overrideWith((ref) async => _testStats),
+      soloRecordsProvider.overrideWith((ref) async => const []),
       battleRecordsProvider.overrideWith((ref) async => []),
       ...pushOverrides(),
       ...todoWidgetOverrides(host: host),

@@ -100,6 +100,7 @@ Future<ProviderContainer> _pumpMyBattles(
       ...notificationOverrides,
       battleRepositoryProvider.overrideWithValue(repository),
       // 진행 중 목록은 로그인 세션을 직접 읽으므로 테스트에서는 값으로 고정한다.
+      mySoloSummariesProvider.overrideWith((ref) async => const []),
       myBattlesProvider.overrideWith((ref) async => summaries),
     ],
     // Riverpod의 자동 재시도 타이머가 테스트 종료 뒤까지 남지 않게 끈다.

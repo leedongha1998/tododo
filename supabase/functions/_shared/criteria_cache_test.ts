@@ -18,13 +18,14 @@ import {
   cosineSimilarity,
   decideCriteriaSource,
   embeddingModelKey,
+  isCacheableGeneration,
   l2Normalize,
   limitCostOf,
   normalizeTitle,
   parseCacheHit,
   toVectorLiteral,
 } from './criteria_cache.ts';
-import { ValidationError } from './schemas.ts';
+import { GenerationResult, ValidationError } from './schemas.ts';
 
 const expectation = {
   type: 'speed' as const,
@@ -165,6 +166,15 @@ Deno.test('프롬프트·모델 버전이 다른 캐시 행은 재사용되지 �
     () => parseCacheHit(speedRow({ ai_model: 'gemini-3-flash/p1' }), expectation),
     ValidationError,
   );
+  // proof-action: p1 행(옛 차단 포함)은 p2 기대치에서 거절된다 - 버전 상향이 옛 차단을 끊는 문이다.
+  assertThrows(
+    () =>
+      parseCacheHit(
+        speedRow({ ai_model: 'gemini-2.5-flash/p1', provable: false, min_criteria: [] }),
+        { ...expectation, aiModel: 'gemini-2.5-flash/p2', includeBlocked: true },
+      ),
+    ValidationError,
+  );
   // 임베딩 모델이 바뀌기 전의 벡터와는 비교하지 않는다.
   assertThrows(
     () =>
@@ -230,4 +240,70 @@ Deno.test('임계값과 P1 스위치는 서버가 가진 값 하나다', () => {
   // 측정 전 보수값. 측정 뒤 권장값으로 고치면 이 단정은 그대로 통과한다(범위만 본다).
   assertEquals(CRITERIA_CACHE_MIN_SIMILARITY >= 0.85, true);
   assertEquals(typeof CACHE_BLOCKED_DECISIONS, 'boolean');
+});
+
+// ── proof-action: 캐시 적재 거름망(design 4.4) ─────────────────────────────────────────────────
+
+function generation(
+  minCriteria: string[],
+  superiorityCriteria: string[] | null = null,
+  overrides: Partial<GenerationResult> = {},
+): GenerationResult {
+  return {
+    provable: true,
+    blockReason: null,
+    minCriteria,
+    superiorityCriteria,
+    blockKind: null,
+    ...overrides,
+  };
+}
+
+Deno.test('증명 행동 장면은 캐시에 들어간다', () => {
+  assertEquals(isCacheableGeneration(generation(['펼친 책의 페이지 번호가 보인다'])), true);
+  assertEquals(
+    isCacheableGeneration(generation(['열려 있는 창문과 바깥 풍경이 보인다', '개어 놓은 이불이 보인다'])),
+    true,
+  );
+});
+
+Deno.test('얼굴·시각·시간·시계를 요구하는 AI 원본은 캐시에 넣지 않는다', () => {
+  assertEquals(isCacheableGeneration(generation(['얼굴과 창문이 함께 보인다'])), false);
+  assertEquals(isCacheableGeneration(generation(['셀카로 찍은 침대 옆 모습'])), false);
+  assertEquals(isCacheableGeneration(generation(['7시 40분을 가리키는 시계'])), false);
+  assertEquals(isCacheableGeneration(generation(['30분 타이머 화면'])), false);
+  assertEquals(isCacheableGeneration(generation(['2 시간 동안 펼친 책'])), false);
+  assertEquals(isCacheableGeneration(generation(['스톱워치가 보인다'])), false);
+});
+
+Deno.test('우열 기준에만 금지어가 있어도 캐시에 넣지 않는다', () => {
+  assertEquals(
+    isCacheableGeneration(generation(['펼친 책의 본문이 보인다'], ['읽은 시간이 10분 더 길다'])),
+    false,
+  );
+  assertEquals(
+    isCacheableGeneration(generation(['펼친 책의 본문이 보인다'], ['표정이 더 밝다'])),
+    false,
+  );
+});
+
+Deno.test('차단 판단은 지금처럼 캐시에 들어간다', () => {
+  // 찍을 장면 없음: 목록이 비어 있다.
+  assertEquals(
+    isCacheableGeneration(
+      generation([], null, { provable: false, blockReason: '찍을 장면이 없어요', blockKind: 'no_scene' }),
+    ),
+    true,
+  );
+  // 품질전만 불가: 장면이 금지어 없이 실려 있으면 들어간다.
+  assertEquals(
+    isCacheableGeneration(
+      generation(['열려 있는 창문이 보인다'], null, {
+        provable: false,
+        blockReason: '가를 차이가 없어요',
+        blockKind: 'quality_only',
+      }),
+    ),
+    true,
+  );
 });

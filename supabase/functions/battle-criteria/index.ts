@@ -44,6 +44,7 @@ import {
   aiModelKey,
   decideCriteriaSource,
   embeddingModelKey,
+  isCacheableGeneration,
   l2Normalize,
   normalizeTitle,
   parseCacheHit,
@@ -57,6 +58,7 @@ import {
   buildGenerateUserText,
 } from '../_shared/prompts.ts';
 import {
+  GenerationResult,
   ValidationError,
   checkResponseSchema,
   generationResponseSchema,
@@ -231,6 +233,8 @@ Deno.serve(async (req: Request): Promise<Response> => {
   let blockReason: string | null;
   let minCriteria: string[];
   let superiorityCriteria: string[] | null;
+  /// generate 경로의 재검증 결과. 적재 거름망(isCacheableGeneration)이 본다.
+  let generated: GenerationResult | null = null;
 
   try {
     if (request.action === 'generate') {
@@ -240,7 +244,10 @@ Deno.serve(async (req: Request): Promise<Response> => {
         responseSchema: generationResponseSchema,
         timeoutMs: CRITERIA_TIMEOUT_MS,
       });
+      // 차단은 두 갈래다(proof-action): 찍을 장면 없음은 목록이 비고, 품질전만 불가는 min_criteria에
+      // 장면이 남는다. 그 모양 그대로 증서·캐시·응답에 실린다(앱이 같은 모양에서 갈래를 읽는다).
       const result = parseGenerationResponse(raw, request.type);
+      generated = result;
       provable = result.provable;
       blockReason = result.blockReason;
       minCriteria = result.minCriteria;
@@ -291,7 +298,12 @@ Deno.serve(async (req: Request): Promise<Response> => {
   //    "사용자 수정분은 캐시에 들어가지 않는다"를 코드의 위치로 지키는 방법이다(design 원칙 5).
   //    차단 판단도 적재한다(조회를 켜는 것은 CACHE_BLOCKED_DECISIONS 하나다).
   //    **적재는 관문이 아니다** - 어떤 실패도 응답을 바꾸지 않고 로그만 남는다.
-  if (request.action === 'generate') {
+  //    **적재 거름망**(proof-action): 얼굴·시각·시간을 요구하는 AI 원본은 캐시에 넣지 않는다. 응답·증서·
+  //    한도는 그대로다(사용자는 받은 기준을 고칠 수 있고, 고치면 재검사가 같은 금지를 다시 본다).
+  //    임베딩도 부르지 않는다(넣지 않을 행의 벡터는 필요 없다). 문장 원문은 로그에 남기지 않는다.
+  if (request.action === 'generate' && generated !== null && !isCacheableGeneration(generated)) {
+    console.log('캐시 적재를 건너뜀: 금지어');
+  } else if (request.action === 'generate') {
     try {
       if (embeddingLiteral === null && embedFailed) {
         // 조회 때 이미 임베딩이 실패했다. 같은 요청에서 또 부르지 않는다(위 embedFailed 주석).

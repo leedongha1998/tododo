@@ -10,7 +10,7 @@
 // 로컬 Docker가 없어 SQL은 자동 테스트 밖이고, supabase/tests/criteria_cache_smoke.sql과
 // docs/manual-test-plan.md 3-8~3-15가 그 자리를 본다(design 9.3).
 
-import { BattleType, TITLE_MAX, ValidationError } from './schemas.ts';
+import { BattleType, GenerationResult, TITLE_MAX, ValidationError } from './schemas.ts';
 
 /// 정규화된 제목의 상한. DB 제약(criteria_cache.title_norm 1~60자)과 같은 값이어야 한다 -
 /// 한쪽만 바뀌면 적재가 insert에서 깨진다. 요청 제목의 상한(TITLE_MAX)과 같은 수를 쓴다.
@@ -258,4 +258,29 @@ export function decideCriteriaSource(
 /// 테스트가 읽을 수 있는 자리에 적어 둔 것이고, 원장에 새 상태를 만들지 않는다.
 export function limitCostOf(source: CriteriaSource): 0 | 1 {
   return source === 'cache' ? 0 : 1;
+}
+
+/// 캐시 적재 거름망의 금지어(proof-action design 4.4). **패턴은 이 자리 한 곳에만 둔다.**
+///   - 얼굴: 증명 행동은 얼굴을 요구하지 않는다(spec D2).
+///   - 시각·시간: 제목의 시각·시간은 기준에 넣지 않는다 - 마감이 지킨다(spec "시각·시간 조건이 든 제목").
+const CACHE_FORBIDDEN_PATTERNS: RegExp[] = [
+  /얼굴|셀카|셀피|표정/,
+  /\d+\s*(시간|시|분|초)/,
+  /시계|타이머|스톱워치/,
+];
+
+/// AI가 방금 만든 기준을 캐시에 **넣어도 되는가.** 지시(prompts.ts)가 이미 금지하지만 AI가 어길 수 있고,
+/// 어긴 AI 원본이 유사도를 타고 다른 사용자의 기본값이 되는 것(spec 트레이드오프 "창의적 번역이 캐시를
+/// 탄다")을 결정적으로 한 번 더 막는다.
+///
+/// false여도 **응답·증서·한도는 그대로다** - 호출부는 적재만 건너뛴다. 실패로 돌리지 않는 이유: 생성은
+/// temperature 0이라 같은 제목이면 같은 출력이 다시 나올 가능성이 높아, 실패로 만들면 그 제목이 영구히
+/// "AI가 응답하지 않았어요"가 된다. 잘못 걸러도(예: "3분의 1") 손해는 다음 사람의 AI 1회뿐이다.
+///
+/// 차단 판단(찍을 장면 없음)은 목록이 비어 있으므로 늘 true다 - 지금처럼 적재된다.
+export function isCacheableGeneration(result: GenerationResult): boolean {
+  const sentences = [...result.minCriteria, ...(result.superiorityCriteria ?? [])];
+  return !sentences.some((sentence) =>
+    CACHE_FORBIDDEN_PATTERNS.some((pattern) => pattern.test(sentence))
+  );
 }

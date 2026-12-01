@@ -19,8 +19,6 @@ class Battle {
     this.superiorityCriteria,
     this.criteriaVersion = 1,
     this.verdictReason,
-    this.isBot = false,
-    this.botJudge,
   });
 
   final String id;
@@ -63,21 +61,6 @@ class Battle {
   /// 한쪽만 통과했으면 미달 쪽 사진의 사유다. 판정과 동시에 종결되므로 종결 뒤에만 값이 있다.
   final String? verdictReason;
 
-  /// 연습 봇과의 대결(`bot-battle`). 화면은 이 값 하나로 배지·분기를 고른다 —
-  /// 봇의 uuid는 서버에만 있고 앱에 들어오지 않는다.
-  ///
-  /// 봇전은 모집(`pending`)을 거치지 않고 `active`로 시작하며 `judging`에 머물지 않는다.
-  final bool isBot;
-
-  /// 연습 대결에서 **내 사진을 누가 판정하는지**(서버 값 그대로). 연습 대결이 아니면 null이다.
-  ///
-  /// `ai` = AI가 판정 창이 열릴 때 한 번 본다 / `self` = 내가 제출 자리에서 직접 판정한다 /
-  /// `auto` = 이 변경(bot-battle-judged) 전에 판정 없이 자동 승인된 과거 기록.
-  ///
-  /// **시작 뒤에는 바뀌지 않는다**(서버에 그 값을 고치는 함수가 없다). 화면은 이 값으로 문구를
-  /// 고르기만 하고 판정이나 승패를 계산하지 않는다.
-  final String? botJudge;
-
   bool get hasSuperiorityCriteria => (superiorityCriteria ?? const []).isNotEmpty;
 
   static List<String>? _criteriaOf(Object? value) {
@@ -111,7 +94,5 @@ class Battle {
         superiorityCriteria: _criteriaOf(map['superiority_criteria']),
         criteriaVersion: (map['criteria_version'] as int?) ?? 1,
         verdictReason: map['verdict_reason'] as String?,
-        isBot: (map['is_bot'] as bool?) ?? false,
-        botJudge: map['bot_judge'] as String?,
       );
 }

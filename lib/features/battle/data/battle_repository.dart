@@ -6,7 +6,6 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'battle.dart';
 import 'battle_participant.dart';
 import 'battle_submission.dart';
-import 'bot_battle_setup.dart';
 import 'criteria_check_result.dart';
 import 'jpeg_metadata.dart';
 import 'open_recruit_page.dart';
@@ -122,45 +121,6 @@ class BattleRepository {
     return _client.rpc('cancel_battle', params: {'p_battle_id': battleId});
   }
 
-  /// 연습 대결 시작 화면의 사전 값: 하루 상한·남은 횟수·기준을 비웠을 때 쓰는 기본 문장.
-  /// 상한 숫자와 기본 문장은 **서버가 유일한 출처**다(앱이 같은 값을 들고 있으면 어긋난다).
-  Future<BotBattleSetup> fetchBotBattleSetup() async {
-    final row = await _client.rpc('get_bot_battle_setup');
-    return BotBattleSetup.fromMap(Map<String, dynamic>.from(row as Map));
-  }
-
-  /// 연습 대결을 **내가 판정**으로 시작한다. 기간(10분)·봇의 목표 시각·기준을 비웠을 때 들어가는
-  /// 문장은 전부 서버가 정한다. 모집을 거치지 않고 바로 `active`가 되므로 반환된 대결은 이미
-  /// 진행 중이다.
-  ///
-  /// [minCriteria]는 비워 보낼 수 있다(선택 입력). 빈 목록이면 서버가 기본 문장 한 줄을 넣는다 —
-  /// 그래서 기준은 **언제나 1줄 이상**이고 화면에 "기준 없음" 분기가 없다.
-  ///
-  /// AI 판정으로 시작하는 경로(`start_bot_battle_ai`)는 기준 생성 화면과 함께 들어온다.
-  Future<String> startBotBattleSelf({
-    required String title,
-    required List<String> minCriteria,
-  }) async {
-    final id = await _client.rpc(
-      'start_bot_battle_self',
-      params: {
-        'p_title': title,
-        'p_min_criteria': minCriteria.isEmpty ? null : minCriteria,
-      },
-    );
-    return id as String;
-  }
-
-  /// 내 연습 대결 중 끝날 때가 된 것을 서버가 지금 정산하게 한다. **인자가 없는 멱등한 깨우기**다 —
-  /// 어느 대결인지도, 승패도 서버가 정하고(`now()` 기준), 봇의 목표 시각 전에는 아무 일도 하지
-  /// 않는다. cron이 1분마다 같은 일을 하므로 이 호출은 결과를 바꾸지 않고 **아는 시점만** 당긴다.
-  ///
-  /// 돌려주는 값은 이 호출로 종결된 대결 수다(0이면 아직 때가 아니라는 뜻이다).
-  Future<int> settleMyBotBattles() async {
-    final settled = await _client.rpc('settle_my_bot_battles');
-    return (settled as num).toInt();
-  }
-
   // 진행 중인 대결만 돌려준다. 끝난 대결(finished/draw/voided)은 프로필 전적에서 본다 —
   // 여기에 계속 쌓이면 지금 뭘 해야 하는지가 목록에서 묻힌다.
   Future<List<Battle>> fetchMyBattles() async {
@@ -231,16 +191,10 @@ class BattleRepository {
 
   /// 올린 사진을 제출로 접수시킨다.
   /// 촬영 시각은 서버가 수신 시각과 대조하는 데만 쓰고, 승부 시각은 서버가 찍는다.
-  ///
-  /// [selfVerdict]는 **연습 대결(내가 판정)의 판정 입력**이다 — 그 길에서만 넘긴다. 제출과 판정이
-  /// 한 트랜잭션이라 "판정되지 않은 제출"이 생기지 않는다(T16). 사람 대결과 AI 판정 연습에
-  /// 넘기면 서버가 거부한다(`BOT_SELF_VERDICT_FORBIDDEN`) — 그 거부가 사람 대결에 자기 판정이
-  /// 끼어드는 길을 닫는다. 승패는 이 값으로 서버가 정하고 앱이 계산하지 않는다.
   Future<SubmissionResult> submitEvidence({
     required String battleId,
     required String objectPath,
     required DateTime capturedAt,
-    bool? selfVerdict,
   }) async {
     try {
       final response = await _client.functions.invoke(
@@ -249,8 +203,6 @@ class BattleRepository {
           'battle_id': battleId,
           'object_path': objectPath,
           'captured_at': capturedAt.toUtc().toIso8601String(),
-          // 자기 판정이 없는 길에서는 키 자체를 보내지 않는다(서버는 없으면 null로 읽는다).
-          'self_verdict': ?selfVerdict,
         },
       );
       return SubmissionResult.fromMap(Map<String, dynamic>.from(response.data as Map));

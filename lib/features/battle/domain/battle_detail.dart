@@ -2,7 +2,6 @@ import '../data/battle.dart';
 import '../data/battle_participant.dart';
 import '../data/battle_submission.dart';
 import 'battle_outcome.dart';
-import 'bot_battle_rules.dart';
 import 'judgment_progress.dart';
 import 'judgment_rules.dart';
 
@@ -63,11 +62,7 @@ class BattleDetail {
   bool get isJudging => battle.status == 'judging';
 
   /// 판정 기한(판정 창이 열린 시각 + 24시간). 서버가 창을 열 때 함께 기록한다.
-  ///
-  /// **연습 대결에서는 null이다.** 서버가 같은 컬럼을 채우지만 그 기한이 걸리는 경로가 없고
-  /// (내가 판정하는 길은 그 트랜잭션에 끝나고, AI 판정은 cron이 1분 안에 쓴다), 10분 연습에서
-  /// "판정 기한 23시간 59분 남음"은 거짓에 가까운 사실이다.
-  DateTime? get judgeDeadlineAt => isBot ? null : battle.judgeDeadlineAt;
+  DateTime? get judgeDeadlineAt => battle.judgeDeadlineAt;
 
   /// 판정 기한이 지났는지. 지나면 미판정이 승인으로 간주되고 cron이 정리한다.
   bool isPastJudgeDeadline(DateTime now) {
@@ -168,56 +163,4 @@ class BattleDetail {
   /// 품질전에서 상대가 끝내 제출하지 않아 상호 판정도 AI 판정도 없이 이긴 경우.
   bool get didIWinByOpponentNoShow =>
       didIWin && isQuality && !didOpponentForfeit && !opponent.hasSubmitted;
-
-  // ---------------------------------------------------------------------------
-  // 연습 대결(봇전). 서버가 기록한 `is_bot` 하나에서 갈린다 — 봇의 uuid는 앱에 들어오지 않는다.
-  // ---------------------------------------------------------------------------
-
-  /// 연습 봇과의 대결. 상대 전적이 없고, 상호 판정 창에서 사용자에게 묻는 것이 없다.
-  bool get isBot => battle.isBot;
-
-  /// 내 사진을 누가 판정하는가(서버가 기록한 `bot_judge`). 연습 대결이 아니면 null이다.
-  /// **앱은 이 값으로 문구를 고르기만 한다** — 판정도 승패도 서버가 정한다.
-  BotJudge? get botJudge => botJudgeOf(battle.botJudge);
-
-  /// 내가 내 사진을 판정하는 길인지(spec T10-b). 그러면 제출 자리에 판정 단계가 하나 늘어난다.
-  bool get isSelfJudged => isBot && botJudge == BotJudge.self;
-
-  /// 상호 판정 섹션(상대 증거에 대한 승인/불복·우열 버튼)을 그릴지.
-  ///
-  /// **연습 대결에서는 두 길 모두 그리지 않는다.** 봇은 사진을 내지 않아 판정할 증거가 없고,
-  /// 내 사진에 대한 판정은 제출 자리(내가 판정)이거나 AI가 한다 — 서버도 연습 대결의
-  /// `submit_judgment`를 거부한다(`BOT_NO_JUDGMENT`).
-  bool get showsJudgmentQuestions => isJudging && !isBot;
-
-  /// 상대의 전적 카드를 조회할지. 봇은 모든 사용자의 봇전이 한 마리에 쌓여 숫자에 뜻이 없고,
-  /// 서버도 `get_player_card(봇)`을 거부한다(`BOT_NO_STATS`).
-  bool get showsOpponentStats => !isBot;
-
-  /// 봇의 완료 시각(종결 뒤에만 서버가 내준다). 그전에는 null이다 — 미리 보여 주면
-  /// "그 1초 전에 내면 항상 이긴다"가 되어 대결이 계산 문제가 된다.
-  DateTime? get botDoneAt => isBot ? opponentSubmission?.submittedAt : null;
-
-  /// 내 사진 아래에 그릴 판정 출처 줄(없으면 null). 서버가 기록한 값만 읽는다 —
-  /// 과거 기록(`auto`)에는 아무 줄도 그리지 않는다.
-  String? get myVerdictLine => !isBot
-      ? null
-      : botVerdictLine(mySubmission?.verdictSource, mySubmission?.meetsCriteria);
-
-  /// 내 제출의 최소 기준 결론(서버 값). 아직 판정되지 않았으면 null이다.
-  /// 연습 대결에서 `loss`가 "사진을 내지 않아서"인지 "기준을 통과하지 못해서"인지를 이 값이 가른다.
-  bool? get myMeetsCriteria => mySubmission?.meetsCriteria;
-
-  /// 상세를 보고 있는 동안 주기적으로 다시 읽어야 하는 상태.
-  ///
-  /// 두 자리에서 필요하다.
-  /// ① 봇의 목표 시각이 지나면 승부는 이미 정해져 있지만 기록은 cron(최대 60초)이 쓴다.
-  /// ② **AI 판정 결과도 cron(1분)이 쓴다** — 다시 읽지 않으면 사용자가 손으로 당겨야 한다.
-  ///
-  /// 정확한 시각에 한 번만 깨울 수 없다 — **클라이언트는 봇의 목표 시각을 모른다**(그게 규칙이다).
-  /// 내가 판정하는 길은 판정 창에서 그 트랜잭션에 종결되므로 ②가 필요 없다.
-  bool get needsBotSettlePolling =>
-      isBot &&
-      ((battle.status == 'active' && me.hasSubmitted) ||
-          (battle.status == 'judging' && botJudge == BotJudge.ai));
 }

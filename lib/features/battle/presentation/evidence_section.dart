@@ -12,9 +12,7 @@ import '../data/battle_submission.dart';
 import '../data/evidence_camera.dart';
 import '../domain/battle_detail.dart';
 import '../domain/battle_providers.dart';
-import '../domain/bot_battle_rules.dart';
 import '../domain/submission_rules.dart';
-import 'bot_self_judgment.dart';
 
 /// 내 증거 영역: 촬영 → 미리보기 → 제출(또는 교체).
 ///
@@ -42,11 +40,6 @@ class _MyEvidenceSectionState extends ConsumerState<MyEvidenceSection> {
 
   _Stage _stage = _Stage.idle;
 
-  /// 내가 판정하는 연습 대결에서만 쓰는 단계(spec T16). 전이는 전부 순수 함수가 정한다
-  /// ([botSelfJudgeStepAfterVerdict]·[botSelfJudgeStepAfterConfirm]) — 그래서 "확인하지 않은
-  /// 통과가 기록되지 않는다"를 테스트로 고정할 수 있다.
-  BotSelfJudgeStep _selfStep = BotSelfJudgeStep.shooting;
-
   bool get _busy => _stage != _Stage.idle;
 
   void _showSnackBar(String message) {
@@ -57,47 +50,14 @@ class _MyEvidenceSectionState extends ConsumerState<MyEvidenceSection> {
     try {
       final shot = await ref.read(evidenceCameraProvider).capture();
       if (shot == null || !mounted) return;
-      setState(() {
-        _shot = shot;
-        // 찍었으면 다음은 판정이다(바꿀 때마다 다시 묻는다 — T17).
-        _selfStep = BotSelfJudgeStep.judging;
-      });
+      setState(() => _shot = shot);
     } catch (error) {
       debugPrint('evidence capture failed: $error');
       if (mounted) _showSnackBar(AppStrings.battleEvidenceCaptureFailed);
     }
   }
 
-  /// 판정 자리에서 통과/미달을 눌렀을 때.
-  ///
-  /// **통과는 확인 한 겹을 거친다**(T18). 그 사이에는 아무 네트워크 호출도 일어나지 않으므로
-  /// 물러나면 서버에도 Storage에도 흔적이 없다 — 판정하지 않은 상태로 돌아간다.
-  Future<void> _selfVerdict(bool passed) async {
-    final shot = _shot;
-    if (shot == null) return;
-
-    final next = botSelfJudgeStepAfterVerdict(passed);
-    setState(() => _selfStep = next);
-
-    if (next == BotSelfJudgeStep.confirming) {
-      final confirmed = await showBotSelfPassConfirmSheet(
-        context,
-        photo: MemoryImage(shot.bytes),
-        minCriteria: widget.detail.battle.minCriteria,
-      );
-      if (!mounted) return;
-      final after = botSelfJudgeStepAfterConfirm(confirmed == true);
-      setState(() => _selfStep = after);
-      if (after != BotSelfJudgeStep.submitting) return;
-    }
-
-    await _submit(selfVerdict: passed);
-  }
-
-  /// [selfVerdict]는 **내가 판정하는 연습 대결에서만** 넘긴다. 사람 대결·AI 판정 연습에 넘기면
-  /// 서버가 거부한다(`BOT_SELF_VERDICT_FORBIDDEN`) — 그 거부가 자기 판정이 사람 대결로 번지는
-  /// 길을 닫는다.
-  Future<void> _submit({bool? selfVerdict}) async {
+  Future<void> _submit() async {
     final shot = _shot;
     if (shot == null) return;
 
@@ -113,10 +73,9 @@ class _MyEvidenceSectionState extends ConsumerState<MyEvidenceSection> {
         battleId: battleId,
         objectPath: path,
         capturedAt: shot.capturedAt,
-        selfVerdict: selfVerdict,
       );
 
-      // 결과는 서버에 남는다. 화면은 다시 읽어 상태·제출 여부·판정 결론을 서버 값으로 맞춘다.
+      // 결과는 서버에 남는다. 화면은 다시 읽어 상태·제출 여부를 서버 값으로 맞춘다.
       ref.invalidate(battleDetailProvider(battleId));
       ref.invalidate(myBattlesProvider);
 
@@ -124,20 +83,13 @@ class _MyEvidenceSectionState extends ConsumerState<MyEvidenceSection> {
       setState(() {
         _stage = _Stage.idle;
         _shot = null;
-        _selfStep = BotSelfJudgeStep.shooting;
       });
     } catch (error) {
       debugPrint('submitEvidence failed: $error');
       if (!mounted) return;
-      setState(() {
-        _stage = _Stage.idle;
-        // 판정 자리로 되돌린다 — 사진은 그대로 들고 있으므로 다시 판정하거나 다시 찍을 수 있다.
-        if (_selfStep != BotSelfJudgeStep.shooting) _selfStep = BotSelfJudgeStep.judging;
-      });
-      // 거부(촬영 시각·마감·잠금)는 코드별 문구로 알린다. 연습 대결에서 교체가 잠겼으면 그 이유가
-      // "봇이 완료했다"이고, 그 순간 결과도 정해져 있다 — 다시 읽으면 상세 provider가 정산을
-      // 깨워 결과를 보여 준다.
-      _showSnackBar(submissionErrorMessage(error, isBot: widget.detail.isBot));
+      setState(() => _stage = _Stage.idle);
+      // 거부(촬영 시각·마감·잠금)는 코드별 문구로 알린다.
+      _showSnackBar(submissionErrorMessage(error));
       ref.invalidate(battleDetailProvider(battleId));
     }
   }
@@ -195,20 +147,6 @@ class _MyEvidenceSectionState extends ConsumerState<MyEvidenceSection> {
   List<Widget> _speedBody(BuildContext context, BattleDetail detail) {
     final shot = _shot;
     if (shot != null) {
-      // ** 내가 판정하는 연습 대결은 여기서 단계가 하나 늘어난다 **(spec T16): 제출 버튼 대신
-      // 기준과 사진을 함께 보며 통과/미달을 고르고, 제출은 그 선택의 결과로 일어난다.
-      // 기존 속도전 흐름(사람 대결·AI 판정 연습·과거 기록)은 한 줄도 바뀌지 않는다.
-      if (detail.isSelfJudged) {
-        return [
-          BotSelfJudgmentCard(
-            photo: MemoryImage(shot.bytes),
-            minCriteria: detail.battle.minCriteria,
-            onVerdict: _busy ? null : _selfVerdict,
-            onRetake: _busy ? null : _capture,
-          ),
-        ];
-      }
-
       return [
         EvidencePhotoFrame.large(image: MemoryImage(shot.bytes)),
         const SizedBox(height: 12),
@@ -235,9 +173,6 @@ class _MyEvidenceSectionState extends ConsumerState<MyEvidenceSection> {
     // 보이지 않으면 교체할지 말지 정할 수 없다.
     if (detail.me.hasSubmitted) {
       final mine = _MySubmittedPhoto(detail: detail);
-      // 미달로 판정한 사진은 **유효한 완료가 아니다.** 봇이 완료하기 전이면 다시 찍어 다시 판정할
-      // 수 있다(T17) — 그 길이 보이지 않으면 사용자가 졌다고 생각하고 화면을 떠난다.
-      final failedSelf = detail.isSelfJudged && detail.myMeetsCriteria == false;
 
       if (detail.isReplacingEvidence) {
         // "상대가 제출하기 전까지 바꿀 수 있어요"가 안내 블록과 아래 힌트에 두 번 나왔다 → 블록을 뺀다
@@ -245,14 +180,6 @@ class _MyEvidenceSectionState extends ConsumerState<MyEvidenceSection> {
         // 제출했다는 사실은 위 내 사진이 말한다.
         return [
           mine,
-          if (failedSelf) ...[
-            const SizedBox(height: 8),
-            AppPanel.tone(
-              tone: AppTone.neutral,
-              icon: AppIcons.fail,
-              child: KeepWordsText(AppStrings.botBattleSelfFailedNotice),
-            ),
-          ],
           const SizedBox(height: 12),
           OutlinedButton.icon(
             onPressed: _capture,
@@ -267,18 +194,9 @@ class _MyEvidenceSectionState extends ConsumerState<MyEvidenceSection> {
         ];
       }
 
-      // 마감이 지났는데 아직 정산 전이면 교체도 서버가 거부한다. 버튼을 보여 주지 않는다
-      // (내가 판정하는 길에서 미달로 끝났다면 그 사실만 남는다 — 다시 찍을 길이 이미 닫혔다).
+      // 마감이 지났는데 아직 정산 전이면 교체도 서버가 거부한다. 버튼을 보여 주지 않는다.
       return [
         mine,
-        if (failedSelf) ...[
-          const SizedBox(height: 8),
-          AppPanel.tone(
-            tone: AppTone.neutral,
-            icon: AppIcons.fail,
-            child: KeepWordsText(AppStrings.botBattleSelfFailedNotice),
-          ),
-        ],
         const SizedBox(height: 12),
         const AppPanel.tone(
           tone: AppTone.neutral,
@@ -401,30 +319,6 @@ class OpponentEvidenceSummary extends StatelessWidget {
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
 
-    // 연습 봇은 사진을 내지 않는다. **빈 칸으로 두지도, 가짜 이미지로 채우지도 않고** 그 사실과
-    // "기간 안 어느 시각에 완료한다"를 적는다. 그 시각은 적지 않는다(미리 알면 계산 문제가 된다).
-    if (detail.isBot) {
-      // 봇의 완료는 판정 대상이 아니고 내 사진만 판정받는다 — **그 비대칭을 숨기지 않고**
-      // 누가 내 사진을 판정하는지 이 자리에서 말한다(과거 기록에는 할 말이 없어 줄이 없다).
-      final judgeNotice = botJudgeNotice(detail.botJudge);
-
-      return AppPanel.flat(
-        title: AppStrings.battleEvidenceOpponentTitle,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            KeepWordsText(AppStrings.botBattleNoEvidence, style: textTheme.bodyMedium),
-            const SizedBox(height: 4),
-            KeepWordsText(AppStrings.botBattleOpponentWaiting, style: textTheme.bodyMedium),
-            if (judgeNotice != null) ...[
-              const SizedBox(height: 4),
-              KeepWordsText(judgeNotice, style: textTheme.bodyMedium),
-            ],
-          ],
-        ),
-      );
-    }
-
     return AppPanel.flat(
       title: AppStrings.battleEvidenceOpponentTitle,
       child: KeepWordsText(
@@ -453,29 +347,12 @@ class RevealedEvidenceSection extends StatelessWidget {
       children: [
         AppPanel.flat(
           title: AppStrings.battleEvidenceSectionTitle,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _submissionOrEmpty(detail.mySubmission),
-              // 누가 내 사진을 판정했는지. **서버가 기록한 `verdict_source`·`meets_criteria`가
-              // 유일한 근거다**(앱은 추론하지 않는다). 결과를 "앱이 인정함"이 아니라 "내가
-              // 인정함"으로 말하는 자리이고, 과거 기록(`auto`)에는 아무 줄도 그리지 않는다.
-              if (detail.myVerdictLine != null) ...[
-                const SizedBox(height: 8),
-                KeepWordsText(
-                  detail.myVerdictLine!,
-                  style: Theme.of(context).textTheme.bodyMedium,
-                ),
-              ],
-            ],
-          ),
+          child: _submissionOrEmpty(detail.mySubmission),
         ),
         const SizedBox(height: 24),
         AppPanel.flat(
           title: AppStrings.battleEvidenceOpponentTitle,
-          child: detail.isBot
-              ? _BotDoneTile(doneAt: detail.botDoneAt)
-              : _submissionOrEmpty(detail.opponentSubmission),
+          child: _submissionOrEmpty(detail.opponentSubmission),
         ),
       ],
     );
@@ -485,34 +362,6 @@ class RevealedEvidenceSection extends StatelessWidget {
   Widget _submissionOrEmpty(BattleSubmission? submission) {
     if (submission == null) return const KeepWordsText(AppStrings.battleEvidenceNoSubmission);
     return _SubmissionTile(submission: submission);
-  }
-}
-
-/// 종결 뒤의 봇 칸. 사진 자리를 비우지 않고 **봇의 완료 시각 + 사진을 내지 않는다는 사실**을 둔다.
-/// 시각은 서버가 그 제출 행을 내준 뒤에만 있다(그전에는 조회 자체가 비어 온다).
-class _BotDoneTile extends StatelessWidget {
-  const _BotDoneTile({required this.doneAt});
-
-  final DateTime? doneAt;
-
-  @override
-  Widget build(BuildContext context) {
-    final textTheme = Theme.of(context).textTheme;
-    final doneAt = this.doneAt;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        if (doneAt != null) ...[
-          KeepWordsText(
-            '${AppStrings.botBattleDoneAtLabel} ${formatEvidenceTime(doneAt)}',
-            style: AppText.numberSmall,
-          ),
-          const SizedBox(height: 8),
-        ],
-        KeepWordsText(AppStrings.botBattleNoEvidence, style: textTheme.bodyMedium),
-      ],
-    );
   }
 }
 

@@ -178,3 +178,11 @@ Edge 로그에 `캐시 적재를 건너뜀: 금지어`가 뜨는 제목이 있�
   테스트가 닿지 않는다.
 - **품질전만 불가 블록의 주 버튼(제안 8)**: temperature 0이라 `AI에게 다시 확인받기`는 같은 답을 낼 가능성이 높다.
   이 갈래에서는 `유형이나 제목 고치기`를 주 버튼으로 바꾸는 안이 있다. design S3 표가 정한 배치라 오너 확인이 필요하다.
+
+## 원격 적용 기록 (2026-12-01, 메인 세션이 관리 API로 실행)
+
+- 롤백 드라이런: `begin;` + `20261201130000` + `criteria_cache_smoke.sql` → `SMOKE RESULT ok=t`, 원격 무변화. 리뷰 반영 커밋(`0debdf3`)은 SQL을 바꾸지 않았다.
+- 마이그레이션 `20261201130000` 적용 + 이력 기록.
+- Edge 6개 배포(전부 EXIT 0, verify_jwt 그대로): `battle-criteria` v12, `judge-dispute` v6, `submit-solo-evidence` v2, `submit-evidence` v14, `send-notifications` v9, `delete-account` v3.
+- 적용 뒤 `supabase/tests` 스모크 21개 전부 `ok=t`.
+- **실제 Gemini 출력은 확인하지 않았다** — 사용자 JWT가 있어야 `battle-criteria`를 부를 수 있다. 위 "배포 후 확인" 목록(0번 품질전 차단 갈래부터)은 오너가 앱에서 확인한다.

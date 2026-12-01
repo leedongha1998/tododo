@@ -43,7 +43,11 @@ class SoloSummaryCard extends StatelessWidget {
           TimeTicker(
             nextChange: (now) => switch (summary.phaseAt(now)) {
               SoloPhase.startWindow || SoloPhase.retryGrace => const Duration(seconds: 1),
-              SoloPhase.working => const Duration(seconds: 30),
+              // 1분 미만은 초로 말하므로(formatRemaining) 마감 2분 전부터는 1초마다 그린다.
+              SoloPhase.working || SoloPhase.retryAvailable =>
+                summary.battle.deadlineAt!.difference(now) < const Duration(minutes: 2)
+                    ? const Duration(seconds: 1)
+                    : const Duration(seconds: 30),
               _ => null,
             },
             builder: (context, now) =>

@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:todododo/core/remaining_time.dart';
 import 'package:todododo/core/strings.dart';
 import 'package:todododo/features/battle/data/battle.dart';
 import 'package:todododo/features/battle/data/solo_challenge.dart';
@@ -216,11 +217,15 @@ void main() {
     expect(soloCountdownLabel(const Duration(hours: 1, minutes: 2, seconds: 3)), '1:02:03');
     expect(soloLeftAmount(const Duration(hours: 1, minutes: 12, seconds: 30)), '1시간 12분');
     expect(soloLeftAmount(const Duration(days: 2, hours: 4, minutes: 5)), '2일 4시간');
-    expect(soloLeftAmount(const Duration(seconds: 30)), '1분 미만');
+    // 대결·투두와 같은 규칙(formatRemaining): 1분 미만은 초, 지났으면 0초.
+    expect(soloLeftAmount(const Duration(seconds: 30)), '30초');
+    expect(soloLeftAmount(const Duration(seconds: -5)), '0초');
+    expect(soloLeftAmount(const Duration(minutes: 90)), formatRemaining(const Duration(minutes: 90)));
     final now = DateTime(2026, 12, 1, 12);
     expect(soloDeadlineLine(now.add(const Duration(minutes: 25, seconds: 30)), now), '마감까지 25분');
     // 24시간 이상은 날짜·시각으로도 읽힌다.
     expect(soloDeadlineLine(DateTime(2026, 12, 3, 15), now), '12월 3일 (목) 오후 3:00까지 · 2일 3시간 남음');
+    expect(soloDeadlineLine(DateTime(2026, 12, 6, 0, 5), now), '12월 6일 (일) 오전 12:05까지 · 4일 12시간 남음');
   });
 
   test('모델 파싱: Battle.isSolo, SoloChallenge, SoloSetup, PlayerStats.soloStreak', () {

@@ -364,6 +364,18 @@ class AppStrings {
   static const soloLoadFailed = '혼자 도전을 불러오지 못했어요.';
   static String soloDeadlineIn(String left) => '마감까지 $left';
   static String soloDeadlineAt(String at, String left) => '$at까지 · $left 남음';
+  // 긴 마감의 날짜·시각('12월 3일 (목) 오후 3:00'). 알림 시각(notificationTime)과 같은 꼴에 요일만 더했다.
+  // [weekday]는 DateTime.weekday(월=1 … 일=7)다.
+  static const soloWeekdays = ['월', '화', '수', '목', '금', '토', '일'];
+  static String soloDeadlineDate({
+    required int month,
+    required int day,
+    required int weekday,
+    required bool isAm,
+    required int hour12,
+    required int minute,
+  }) =>
+      '$month월 $day일 (${soloWeekdays[weekday - 1]}) ${isAm ? '오전' : '오후'} $hour12:${minute.toString().padLeft(2, '0')}';
   static const soloPhaseJudging = 'AI 확인 중';
   static const soloPhaseRetry = '한 번 더 낼 수 있어요';
   static const battleLostByForfeit = '내가 기권해서 졌어요.';

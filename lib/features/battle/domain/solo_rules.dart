@@ -1,5 +1,6 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../core/remaining_time.dart';
 import '../../../core/strings.dart';
 import '../data/submission_result.dart';
 
@@ -162,29 +163,24 @@ String soloCountdownLabel(Duration left) {
   return '$minutes:$seconds';
 }
 
-/// 남은 시간 한 덩이("1일 4시간" / "1시간 12분" / "12분" / "1분 미만"). 각 단위는 내림이다.
-String soloLeftAmount(Duration left) {
-  if (left.isNegative || left.inMinutes < 1) return '1분 미만';
-  final days = left.inDays;
-  final hours = left.inHours % 24;
-  final minutes = left.inMinutes % 60;
-  if (days > 0) return hours > 0 ? '$days일 $hours시간' : '$days일';
-  if (left.inHours > 0) return minutes > 0 ? '${left.inHours}시간 $minutes분' : '${left.inHours}시간';
-  return '$minutes분';
-}
-
-const _weekdays = ['월', '화', '수', '목', '금', '토', '일'];
+/// 남은 시간 한 덩이. 대결·투두와 **같은 규칙**(`formatRemaining` — 단위 두 개, 내림, 초는 1분 미만에서만)을
+/// 쓴다. 이미 지났으면 `0초`로 멈춘다(끝났는지는 서버가 정한다).
+String soloLeftAmount(Duration left) => formatRemaining(left.isNegative ? Duration.zero : left);
 
 /// 마감 줄(design §5.9). 24시간 미만은 "마감까지 1시간 12분", 그 이상은 날짜·시각과 남은 시간.
-/// 표시는 기기 시계로 하고 끝났는지는 서버가 정한다.
+/// 표시는 기기 시계로 하고 끝났는지는 서버가 정한다. 문구는 전부 `AppStrings`에 있다.
 String soloDeadlineLine(DateTime deadlineAt, DateTime now) {
   final left = deadlineAt.difference(now);
   if (left < const Duration(hours: 24)) return AppStrings.soloDeadlineIn(soloLeftAmount(left));
   final local = deadlineAt.toLocal();
-  final ampm = local.hour < 12 ? '오전' : '오후';
-  final hour12 = local.hour % 12 == 0 ? 12 : local.hour % 12;
-  final minute = local.minute.toString().padLeft(2, '0');
-  final at = '${local.month}월 ${local.day}일 (${_weekdays[local.weekday - 1]}) $ampm $hour12:$minute';
+  final at = AppStrings.soloDeadlineDate(
+    month: local.month,
+    day: local.day,
+    weekday: local.weekday,
+    isAm: local.hour < 12,
+    hour12: local.hour % 12 == 0 ? 12 : local.hour % 12,
+    minute: local.minute,
+  );
   return AppStrings.soloDeadlineAt(at, soloLeftAmount(left));
 }
 

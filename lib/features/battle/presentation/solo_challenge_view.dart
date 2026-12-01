@@ -111,7 +111,7 @@ class SoloChallengeView extends ConsumerWidget {
                     if (detail.isActive)
                       _SoloProgress(detail: detail, phase: phase, now: now, onChanged: () => _refresh(ref))
                     else
-                      _SoloResult(detail: detail),
+                      _SoloResult(detail: detail, phase: phase),
                   ],
                 ),
               ),
@@ -504,9 +504,12 @@ class _StoredPhoto extends ConsumerWidget {
 
 /// 결과(design §5.6). 제목·부제·점수는 서버 값(status·result·score_delta_applied)에서만 고른다.
 class _SoloResult extends ConsumerWidget {
-  const _SoloResult({required this.detail});
+  const _SoloResult({required this.detail, required this.phase});
 
   final SoloDetail detail;
+
+  /// 결과 단계(kept·missed·voided·cancelled). [soloPhaseOf]가 서버 값에서 고른 것이다.
+  final SoloPhase phase;
 
   Future<void> _replay(BuildContext context, WidgetRef ref) async {
     final id = await showSoloStartSheet(
@@ -530,20 +533,29 @@ class _SoloResult extends ConsumerWidget {
     final textTheme = Theme.of(context).textTheme;
     final status = detail.status;
     final result = detail.solo.result;
-    final kept = status == 'finished' && result == 'kept';
     final subtitle = soloResultSubtitle(
       status: status,
       result: result,
       startWindowMinutes: detail.startWindowMinutes,
     );
     final delta = detail.scoreDelta;
-    final canReplay = status == 'finished' || status == 'voided';
+    // 다시 걸기 입구도 도메인 함수가 정한다(서버 start_solo_replay가 같은 검사를 다시 한다).
+    final canReplay = canReplaySolo(
+      isSolo: detail.battle.isSolo,
+      creatorId: detail.battle.creatorId,
+      myId: detail.me.userId,
+      status: status,
+    );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         AppPanel.tone(
-          tone: kept ? AppTone.success : (status == 'finished' ? AppTone.danger : AppTone.neutral),
+          tone: switch (phase) {
+            SoloPhase.kept => AppTone.success,
+            SoloPhase.missed => AppTone.danger,
+            _ => AppTone.neutral,
+          },
           title: soloResultTitle(status: status, result: result),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,

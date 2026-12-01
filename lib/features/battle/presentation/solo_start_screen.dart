@@ -244,7 +244,8 @@ class _SoloStartScreenState extends ConsumerState<SoloStartScreen> {
               maxLength: battleTitleMaxLength,
               onChanged: (_) => setState(() {}),
             ),
-            KeepWordsText(AppStrings.battleTitleProvableHint, style: textTheme.bodyMedium),
+            // 혼자 도전은 속도전으로 기준을 받으므로 속도전 안내와 같은 문장이다("대결"이 없다).
+            KeepWordsText(AppStrings.battleTitleHintSpeed, style: textTheme.bodyMedium),
             const SizedBox(height: 24),
             KeepWordsText(AppStrings.soloDeadlineLabel, style: textTheme.titleSmall),
             const SizedBox(height: 8),
@@ -292,12 +293,13 @@ class _SoloStartScreenState extends ConsumerState<SoloStartScreen> {
     );
 
     if (!result.provable && !_editing) {
+      // 혼자 도전은 speed로 요청하므로 "품질전만 불가"가 나올 수 없다 — 찍을 장면 없음 하나다.
       return ListView(
         padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
         children: [
           AppPanel.tone(
             tone: AppTone.danger,
-            title: AppStrings.battleCriteriaBlocked,
+            title: AppStrings.soloCriteriaBlocked,
             child: KeepWordsText(result.blockReason ?? ''),
           ),
           const SizedBox(height: 16),
@@ -318,9 +320,10 @@ class _SoloStartScreenState extends ConsumerState<SoloStartScreen> {
         KeepWordsText(_title, style: textTheme.titleMedium),
         const SizedBox(height: 16),
         if (!result.provable) ...[
+          // 재검사가 고친 기준을 막았다. 편집은 계속할 수 있다.
           AppPanel.tone(
             tone: AppTone.danger,
-            title: AppStrings.battleCriteriaBlocked,
+            title: AppStrings.criteriaEditBlocked,
             child: KeepWordsText(result.blockReason ?? ''),
           ),
           const SizedBox(height: 16),

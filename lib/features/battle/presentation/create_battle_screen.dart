@@ -382,10 +382,10 @@ class _CreateBattleScreenState extends ConsumerState<CreateBattleScreen> {
           maxLength: battleTitleMaxLength,
           onChanged: (_) => setState(() {}),
         ),
-        // 사진으로 증명할 수 없는 제목은 기준 생성에서 차단되고 AI 호출 1회가 이미 차감된다.
-        // 그 함정을 제목을 쓰는 동안 말해 준다(차단 자체는 그대로 서버가 한다).
+        // 무엇을 걸 수 있는지 제목을 쓰는 동안 말해 준다(proof-action). 품질전은 우열을 가를 요소가 없으면
+        // 막히고 그때 1회가 이미 쓰였으므로 유형마다 다른 예시를 든다. 차단 자체는 그대로 서버가 한다.
         KeepWordsText(
-          AppStrings.battleTitleProvableHint,
+          _isQuality ? AppStrings.battleTitleHintQuality : AppStrings.battleTitleHintSpeed,
           style: Theme.of(context).textTheme.bodyMedium,
         ),
         const SizedBox(height: 24),
@@ -444,14 +444,29 @@ class _CreateBattleScreenState extends ConsumerState<CreateBattleScreen> {
     if (result == null) return const SizedBox.shrink();
 
     if (!result.provable && !_editing) {
-      // 차단. 기준 편집·승인 버튼을 주지 않는다(수정으로 차단을 우회할 수 없다).
+      // 차단. 기준 편집·승인 버튼을 주지 않는다(수정으로 차단을 우회할 수 없다). 품질전만 막힌 경우에도
+      // 같다 — 받은 장면은 보이지 않고 우열 기준을 직접 쓰는 길도 열지 않는다(proof-action 결정 1 = A).
+      final qualityOnly =
+          criteriaGenerateBlockKind(type: _type, result: result) == CriteriaBlockKind.qualityOnly;
       return ListView(
         padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
         children: [
           AppPanel.tone(
             tone: AppTone.danger,
-            title: AppStrings.battleCriteriaBlocked,
-            child: KeepWordsText(result.blockReason ?? ''),
+            title: qualityOnly
+                ? AppStrings.battleCriteriaBlockedQualityOnly
+                : AppStrings.battleCriteriaBlockedNoScene,
+            child: qualityOnly
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      KeepWordsText(result.blockReason ?? ''),
+                      const SizedBox(height: 8),
+                      // 같은 제목이 다른 유형으로는 된다는 것을 모르면 주제 자체를 포기한다(spec D4).
+                      const KeepWordsText(AppStrings.battleCriteriaBlockedQualityOnlyAlt),
+                    ],
+                  )
+                : KeepWordsText(result.blockReason ?? ''),
           ),
           const SizedBox(height: 16),
           // 차단의 탈출구. **주 버튼이다** — `제목 고치기`는 "다른 주제를 쓴다"는 포기에 가깝고,
@@ -466,7 +481,10 @@ class _CreateBattleScreenState extends ConsumerState<CreateBattleScreen> {
           const SizedBox(height: 8),
           OutlinedButton(
             onPressed: _busy ? null : () => setState(() => _stage = _Stage.input),
-            child: const KeepWordsText(AppStrings.battleCriteriaFixTitle),
+            // 입력 단계로 돌아가는 동작은 같다. 유형 세그먼트가 거기 있으므로 품질전만 막혔으면 그렇게 부른다.
+            child: KeepWordsText(
+              qualityOnly ? AppStrings.battleCriteriaFixTypeOrTitle : AppStrings.battleCriteriaFixTitle,
+            ),
           ),
         ],
       );
@@ -480,10 +498,10 @@ class _CreateBattleScreenState extends ConsumerState<CreateBattleScreen> {
         KeepWordsText(_titleController.text.trim(), style: Theme.of(context).textTheme.titleMedium),
         const SizedBox(height: 16),
         if (!result.provable) ...[
-          // 수정 중 차단된 경우. 편집은 계속할 수 있다.
+          // 수정 중 차단된 경우(재검사가 고친 기준을 막았다). 편집은 계속할 수 있다.
           AppPanel.tone(
             tone: AppTone.danger,
-            title: AppStrings.battleCriteriaBlocked,
+            title: AppStrings.criteriaEditBlocked,
             child: KeepWordsText(result.blockReason ?? ''),
           ),
           const SizedBox(height: 16),

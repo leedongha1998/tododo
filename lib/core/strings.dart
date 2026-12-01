@@ -78,9 +78,12 @@ class AppStrings {
   static const battleTypeSpeed = '속도전';
   static const battleTypeQuality = '품질전';
   static const battleTitleHint = '무엇을 걸고 대결할까요?';
-  // 사진으로 증명할 수 없는 미션은 서버가 기준 생성 단계에서 차단한다. 그 사실을 제목을 쓰는
-  // 자리에서 미리 말해 준다 — 차단을 겪으면 AI 호출 1회가 이미 차감된 뒤다.
-  static const battleTitleProvableHint = '사진 한 장으로 증명할 수 있는 일이어야 해요. 예: 아침 7시 기상, 책상 정리 완료';
+  // 제목 칸 아래 안내(proof-action). 바로 안 보이는 일도 AI가 찍을 장면(증명 행동)으로 바꾸므로 "사진 한 장으로
+  // 증명할 수 있어야" 같은 좁은 말을 쓰지 않는다. 속도전·혼자 도전은 같은 문장이다("대결"이 없다).
+  static const battleTitleHintSpeed = '사진에 바로 안 보이는 일은 AI가 찍을 장면을 제안해요. 예: 아침 7시 기상, 책상 정리 완료';
+  // 품질전은 "아침 7시 기상"을 예로 들지 않는다 — 그 예시로 만들면 우열을 가를 요소가 없어 막히고 1회가 사라진다.
+  // 예시는 품질전이 통과하는 제목(spec 예시표)에서 골랐다.
+  static const battleTitleHintQuality = '품질전은 누가 더 잘했는지 사진으로 가를 수 있어야 해요. 예: 설거지, 독서';
   static const battleRecruitSubmitted = '모집을 등록했습니다.';
 
   static const todoTitle = '할 일';
@@ -439,7 +442,9 @@ class AppStrings {
   // 적중은 거의 즉시 끝나지만 "최대"라서 그때도 거짓이 아니다(criteria-cache).
   static const battleCriteriaGeneratingDetail = '최대 40초 정도 걸려요';
   static const battleCriteriaMinTitle = '최소 기준';
-  static const battleCriteriaMinHint = '이걸 모두 만족하면 통과예요';
+  // 기준 확정·참가 전(모집 상세)·상호 판정 세 자리가 이 한 줄을 함께 쓴다(proof-action). "시각은 기준이
+  // 아니다"가 "무엇을 찍으면 통과인가"와 같은 자리에서 읽혀야 제목의 시각으로 불복하는 일이 준다.
+  static const battleCriteriaMinHint = '이걸 모두 만족하면 통과예요. 기준은 사진에 보일 장면만 적어요 — 시각과 시간은 마감이 지켜요.';
   static const battleCriteriaSuperiorityTitle = '우열 기준';
   static const battleCriteriaSuperiorityHint = '둘 다 통과하면 이걸로 승자를 가려요';
   static const battleCriteriaEdit = '수정';
@@ -451,8 +456,18 @@ class AppStrings {
   // 차단 화면의 탈출구. 캐시된 차단이 사용자를 영구히 막는 경로가 없어야 한다(spec P0).
   static const battleCriteriaRecheckBlocked = 'AI에게 다시 확인받기(1회 차감)';
   static const battleCriteriaRevert = '원래 기준으로 되돌리기';
-  static const battleCriteriaBlocked = '사진으로 증명할 수 없는 미션이라 대결로 만들 수 없어요';
+  // 기준 생성 차단의 두 갈래(proof-action). 본문은 AI의 한 줄 사유(캐시 적중이면 서버의 고정 문장)다.
+  static const battleCriteriaBlockedNoScene = '찍을 장면을 찾지 못해 대결로 만들 수 없어요';
+  static const battleCriteriaBlockedQualityOnly = '누가 더 잘했는지 사진으로 가를 수 없어 품질전으로는 만들 수 없어요';
+  // AI가 빠뜨려도, 캐시 고정 문장이어도 늘 보이게 앱이 붙인다.
+  static const battleCriteriaBlockedQualityOnlyAlt = '같은 제목을 속도전이나 혼자 도전으로는 걸 수 있어요.';
   static const battleCriteriaFixTitle = '제목 고치기';
+  // 품질전만 막혔을 때는 유형을 바꾸는 것도 탈출구다(입력 단계로 돌아간다 — 유형을 자동으로 바꾸지 않는다).
+  static const battleCriteriaFixTypeOrTitle = '유형이나 제목 고치기';
+  // 혼자 도전 쪽 차단. "대결"이라는 말을 쓰지 않는다.
+  static const soloCriteriaBlocked = '찍을 장면을 찾지 못해 혼자 도전으로 걸 수 없어요';
+  // 사용자가 고친 기준을 재검사가 막았을 때(대결 만들기·혼자 도전·모집 기준 수정 공통).
+  static const criteriaEditBlocked = '고친 기준으로는 쓸 수 없어요';
   static const battleCriteriaAdd = '기준 추가';
   static const battleCriteriaRemove = '기준 삭제';
   static String battleCriteriaCallsLeft(int left) => '오늘 남은 기준 생성 $left/10회';

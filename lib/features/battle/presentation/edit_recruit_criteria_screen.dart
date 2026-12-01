@@ -135,7 +135,7 @@ class _EditRecruitCriteriaScreenState extends ConsumerState<EditRecruitCriteriaS
             if (checked != null && !checked.provable) ...[
               AppPanel.tone(
                 tone: AppTone.danger,
-                title: AppStrings.battleCriteriaBlocked,
+                title: AppStrings.criteriaEditBlocked,
                 child: KeepWordsText(checked.blockReason ?? ''),
               ),
               const SizedBox(height: 16),

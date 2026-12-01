@@ -183,4 +183,29 @@ void main() {
       expect(criteriaGenerateBlockKind(type: 'quality', result: result), CriteriaBlockKind.qualityOnly);
     });
   });
+
+  // proof-action 문구 규칙(spec "고지·문구" 수용 기준, design 6.2).
+  group('증명 행동 문구', () {
+    test('혼자 도전 쪽 문구에는 "대결"이 없다', () {
+      expect(AppStrings.soloCriteriaBlocked.contains('대결'), isFalse);
+      // 혼자 도전 제목 칸도 속도전 안내를 함께 쓴다.
+      expect(AppStrings.battleTitleHintSpeed.contains('대결'), isFalse);
+      expect(AppStrings.criteriaEditBlocked.contains('대결'), isFalse);
+    });
+
+    test('최소 기준 안내 한 줄이 "시각은 마감이 지킨다"를 함께 말한다', () {
+      expect(AppStrings.battleCriteriaMinHint.contains('마감'), isTrue);
+      expect(AppStrings.battleCriteriaMinHint.contains('장면'), isTrue);
+    });
+
+    test('속도전 제목 안내의 예시는 기상을 들고, 품질전 안내는 들지 않는다', () {
+      expect(AppStrings.battleTitleHintSpeed.contains('아침 7시 기상'), isTrue);
+      expect(AppStrings.battleTitleHintQuality.contains('기상'), isFalse);
+    });
+
+    test('품질전만 불가의 다른 유형 안내가 속도전과 혼자 도전을 가리킨다', () {
+      expect(AppStrings.battleCriteriaBlockedQualityOnlyAlt.contains('속도전'), isTrue);
+      expect(AppStrings.battleCriteriaBlockedQualityOnlyAlt.contains('혼자 도전'), isTrue);
+    });
+  });
 }

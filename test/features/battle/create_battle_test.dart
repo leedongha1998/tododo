@@ -223,7 +223,16 @@ const _speedResult = CriteriaCheckResult(
 const _blockedResult = CriteriaCheckResult(
   checkId: 'check-3',
   provable: false,
-  blockReason: '사진으로 확인할 수 없는 미션이에요',
+  blockReason: '하지 않은 일은 찍을 장면이 없어요',
+  callsLeft: 8,
+);
+
+/// 품질전만 불가(proof-action): 차단인데 AI가 찾은 장면이 최소 기준에 실려 온다.
+const _qualityOnlyBlockedResult = CriteriaCheckResult(
+  checkId: 'check-5',
+  provable: false,
+  blockReason: '기상 장면으로는 더 잘 일어났는지 가를 수 없어요',
+  minCriteria: ['열려 있는 창문과 바깥 풍경이 보인다'],
   callsLeft: 8,
 );
 
@@ -293,13 +302,25 @@ Future<void> _back(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
+/// 입력 단계의 `AI 기준 만들기` 버튼까지 내린다. proof-action에서 제목 안내 문장이 한 줄 길어져 버튼이
+/// ListView의 미리 그리는 범위(cacheExtent) 밖으로 밀리는 경우가 생겼다 — 그때는 위젯이 아직 없어
+/// `ensureVisible`이 찾지 못하므로 실제로 끌어 내린다. 입력칸(TextField)도 Scrollable을 품고 있어
+/// 화면 목록의 Scrollable을 콕 집어 준다.
+Future<void> _scrollToGenerate(WidgetTester tester) async {
+  await tester.scrollUntilVisible(
+    findText(AppStrings.battleCriteriaGenerate),
+    200,
+    scrollable: find.descendant(of: find.byType(ListView), matching: find.byType(Scrollable)).first,
+  );
+  await tester.pumpAndSettle();
+}
+
 Future<void> _enterTitleAndGenerate(WidgetTester tester, String title) async {
   await tester.enterText(find.byType(TextField).first, title);
   await tester.pumpAndSettle();
   // 입력 단계에 안내 줄이 늘어나면서(M3·M4) 기본 테스트 화면(800x600)에서는 이 버튼이 접힌 아래로 간다.
   // 실기기에서는 보이는 자리이므로 테스트가 스크롤해서 누른다.
-  await tester.ensureVisible(findText(AppStrings.battleCriteriaGenerate));
-  await tester.pumpAndSettle();
+  await _scrollToGenerate(tester);
   await tester.tap(findText(AppStrings.battleCriteriaGenerate));
   await tester.pumpAndSettle();
 }
@@ -369,14 +390,17 @@ void main() {
     expect(findText(AppStrings.battleCriteriaSuperiorityTitle), findsNothing);
   });
 
-  testWidgets('증명할 수 없는 미션은 차단되고 제목 고치기만 할 수 있다', (tester) async {
+  testWidgets('찍을 장면이 없는 미션은 차단되고 제목 고치기만 할 수 있다', (tester) async {
     final criteria = _FakeCriteriaRepository(generateResult: _blockedResult);
     await _pumpCreate(tester, criteria: criteria);
 
-    await _enterTitleAndGenerate(tester, '책 읽기');
+    await _enterTitleAndGenerate(tester, '금연 하루');
 
-    expect(findText(AppStrings.battleCriteriaBlocked), findsOneWidget);
-    expect(findText('사진으로 확인할 수 없는 미션이에요'), findsOneWidget);
+    expect(findText(AppStrings.battleCriteriaBlockedNoScene), findsOneWidget);
+    expect(findText('하지 않은 일은 찍을 장면이 없어요'), findsOneWidget);
+    // 다른 유형 안내는 품질전만 막혔을 때만이다.
+    expect(findText(AppStrings.battleCriteriaBlockedQualityOnlyAlt), findsNothing);
+    expect(findText(AppStrings.battleCriteriaFixTypeOrTitle), findsNothing);
     // 차단이면 기준을 고쳐서 우회할 수 없다.
     expect(findText(AppStrings.battleCriteriaSubmit), findsNothing);
     expect(findText(AppStrings.battleCriteriaEdit), findsNothing);
@@ -444,6 +468,7 @@ void main() {
     expect(findText(AppStrings.battleCriteriaCallsExhausted), findsOneWidget);
     // "내일 다시 시도해주세요"는 버튼을 누를 수 있게 된 지금 어긋나는 조언이다.
     expect(findText(AppStrings.battleErrorCriteriaCallLimit), findsNothing);
+    await _scrollToGenerate(tester);
     final button = tester.widget<FilledButton>(
       findWidgetWithText(FilledButton, AppStrings.battleCriteriaGenerate),
     );
@@ -699,23 +724,116 @@ void main() {
     expect(segments.showSelectedIcon, isFalse);
   });
 
-  // M3 — 사진으로 증명할 수 없는 제목은 서버가 차단하는데, 그때는 AI 호출 1회가 이미 차감된 뒤다.
-  // 그 함정을 제목을 쓰는 동안 말해 준다. 차단은 그대로 서버가 한다(이 줄은 안내일 뿐이다).
-  testWidgets('제목 입력 아래에 사진으로 증명할 수 있어야 한다는 안내와 예시가 보인다', (tester) async {
+  // M3 — 제목을 쓰는 동안 무엇을 걸 수 있는지 말해 준다. 차단은 그대로 서버가 한다(이 줄은 안내일 뿐이다).
+  // proof-action: 바로 안 보이는 일도 된다는 문장으로 바꿨고, 품질전은 다른 예시를 든다.
+  testWidgets('제목 입력 아래에 찍을 장면을 제안한다는 안내와 예시가 보인다', (tester) async {
     await _pumpCreate(
       tester,
       criteria: _FakeCriteriaRepository(generateResult: _speedResult),
     );
 
-    expect(findText(AppStrings.battleTitleProvableHint), findsOneWidget);
+    expect(findText(AppStrings.battleTitleHintSpeed), findsOneWidget);
     // 힌트를 대체한 것이 아니라 더한 것이다.
     final field = tester.widget<TextField>(find.byType(TextField).first);
     expect(field.decoration?.hintText, AppStrings.battleTitleHint);
     // 입력창 "아래"여야 한다 — 위에 두면 예시가 무엇에 대한 예시인지 흐려진다.
     expect(
-      tester.getTopLeft(findText(AppStrings.battleTitleProvableHint)).dy,
+      tester.getTopLeft(findText(AppStrings.battleTitleHintSpeed)).dy,
       greaterThan(tester.getTopLeft(find.byType(TextField).first).dy),
     );
+  });
+
+  testWidgets('유형을 품질전으로 바꾸면 제목 안내가 품질전 예시로 바뀐다', (tester) async {
+    await _pumpCreate(
+      tester,
+      criteria: _FakeCriteriaRepository(generateResult: _speedResult),
+    );
+
+    await tester.tap(findText(AppStrings.battleTypeQuality));
+    await tester.pumpAndSettle();
+
+    // 품질전에서 "아침 7시 기상"을 예로 들면 그 예시로 만들었다가 막히고 1회가 사라진다.
+    expect(findText(AppStrings.battleTitleHintQuality), findsOneWidget);
+    expect(findText(AppStrings.battleTitleHintSpeed), findsNothing);
+
+    await tester.tap(findText(AppStrings.battleTypeSpeed));
+    await tester.pumpAndSettle();
+    expect(findText(AppStrings.battleTitleHintSpeed), findsOneWidget);
+    expect(findText(AppStrings.battleTitleHintQuality), findsNothing);
+  });
+
+  // ── proof-action: 품질전만 불가(spec D4, design S3) ──
+
+  testWidgets('품질전만 막히면 그 사실과 다른 유형 안내가 보이고 유형이나 제목을 고치러 간다', (tester) async {
+    final criteria = _FakeCriteriaRepository(generateResult: _qualityOnlyBlockedResult);
+    await _pumpCreate(tester, criteria: criteria);
+
+    await tester.tap(findText(AppStrings.battleTypeQuality));
+    await tester.pumpAndSettle();
+    await _enterTitleAndGenerate(tester, '7시 40분 기상');
+
+    expect(findText(AppStrings.battleCriteriaBlockedQualityOnly), findsOneWidget);
+    expect(findText('기상 장면으로는 더 잘 일어났는지 가를 수 없어요'), findsOneWidget);
+    expect(findText(AppStrings.battleCriteriaBlockedQualityOnlyAlt), findsOneWidget);
+    expect(findText(AppStrings.battleCriteriaBlockedNoScene), findsNothing);
+    // 받은 장면은 보이지 않고, 편집·올리기로 차단을 우회할 수 없다(결정 1 = A).
+    expect(findText('열려 있는 창문과 바깥 풍경이 보인다'), findsNothing);
+    expect(findText(AppStrings.battleCriteriaEdit), findsNothing);
+    expect(findText(AppStrings.battleCriteriaSubmit), findsNothing);
+    // 탈출구 둘: 다시 확인받기(주)와 유형이나 제목 고치기.
+    expect(findText(AppStrings.battleCriteriaRecheckBlocked), findsOneWidget);
+    expect(findText(AppStrings.battleCriteriaFixTitle), findsNothing);
+    expect(findText(AppStrings.battleCriteriaFixTypeOrTitle), findsOneWidget);
+
+    // 입력 단계로 돌아간다. 유형을 자동으로 바꾸지 않는다(품질전 안내가 그대로다).
+    await tester.tap(findText(AppStrings.battleCriteriaFixTypeOrTitle));
+    await tester.pumpAndSettle();
+    expect(findText(AppStrings.battleCriteriaGenerate), findsOneWidget);
+    expect(findText(AppStrings.battleTitleHintQuality), findsOneWidget);
+  });
+
+  testWidgets('속도전에서는 장면이 실린 차단도 찍을 장면 없음으로 보인다', (tester) async {
+    // 서버는 속도전 차단의 목록을 비우지만, 혹시 실려 와도 품질전 문구를 보이지 않는다.
+    final criteria = _FakeCriteriaRepository(generateResult: _qualityOnlyBlockedResult);
+    await _pumpCreate(tester, criteria: criteria);
+
+    await _enterTitleAndGenerate(tester, '7시 40분 기상');
+
+    expect(findText(AppStrings.battleCriteriaBlockedNoScene), findsOneWidget);
+    expect(findText(AppStrings.battleCriteriaBlockedQualityOnly), findsNothing);
+    expect(findText(AppStrings.battleCriteriaBlockedQualityOnlyAlt), findsNothing);
+  });
+
+  testWidgets('고친 기준이 재검사에서 막히면 고친 기준 차단 문구가 보이고 편집은 계속된다', (tester) async {
+    final criteria = _FakeCriteriaRepository(
+      generateResult: _speedResult,
+      checkResult: const CriteriaCheckResult(
+        checkId: 'check-6',
+        provable: false,
+        blockReason: '시각과 시간은 마감이 지켜요',
+        callsLeft: 7,
+      ),
+    );
+    await _pumpCreate(tester, criteria: criteria);
+
+    await _enterTitleAndGenerate(tester, '7시 40분 기상');
+    await tester.tap(findText(AppStrings.battleCriteriaEdit));
+    await tester.pumpAndSettle();
+    // 마지막 TextField가 기준 입력칸이다(첫 칸은 제목).
+    await tester.enterText(find.byType(TextField).last, '7시 40분을 가리키는 시계가 보인다');
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(findText(AppStrings.battleCriteriaRecheck));
+    await tester.pumpAndSettle();
+    await tester.tap(findText(AppStrings.battleCriteriaRecheck));
+    await tester.pumpAndSettle();
+
+    expect(criteria.checkCount, 1);
+    expect(findText(AppStrings.criteriaEditBlocked), findsOneWidget);
+    expect(findText('시각과 시간은 마감이 지켜요'), findsOneWidget);
+    // 생성 차단 문구가 아니다.
+    expect(findText(AppStrings.battleCriteriaBlockedNoScene), findsNothing);
+    // 편집은 계속된다(다시 검사하기가 그대로 있다).
+    expect(findText(AppStrings.battleCriteriaRecheck), findsOneWidget);
   });
 
   // ── criteria-cache(2026-11-11): 캐시가 기존 탈출구를 무효화하므로 `기준 다시 만들기`를 둔다 ──
@@ -762,7 +880,7 @@ void main() {
     await _pumpCreate(tester, criteria: criteria);
 
     await _enterTitleAndGenerate(tester, '책 읽기');
-    expect(findText(AppStrings.battleCriteriaBlocked), findsOneWidget);
+    expect(findText(AppStrings.battleCriteriaBlockedNoScene), findsOneWidget);
     expect(findText(AppStrings.battleCriteriaRecheckBlocked), findsOneWidget);
 
     // 다시 확인받으면 캐시를 건너뛰고 AI가 다시 판단한다. 통과면 기준 화면으로 간다.
@@ -772,7 +890,7 @@ void main() {
 
     expect(criteria.generateCount, 2);
     expect(criteria.lastSkipCache, isTrue);
-    expect(findText(AppStrings.battleCriteriaBlocked), findsNothing);
+    expect(findText(AppStrings.battleCriteriaBlockedNoScene), findsNothing);
     expect(findText('운동화를 신고 밖에 있다'), findsOneWidget);
   });
 

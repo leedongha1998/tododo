@@ -11,7 +11,11 @@
 
 > 이 문서가 다루는 것: spec의 요구를 화면·계약·데이터 흐름으로 옮긴 것과, **이미 원격에 있는 봇 구조를 걷어내는 경로**.
 > 구현 순서·파일 목록·커밋 계획은 plan.md(developer) 몫이다. 코드 이름은 `solo`(`is_solo`, `solo_challenges`)로 쓰고,
-> 화면 이름은 가칭 **"혼자 도전"**이다(결정 필요 3).
+> 화면 이름은 **"혼자 도전"**이다(2026-12-01 오너 확정).
+>
+> **2026-12-01 오너 답변 반영**: 결정 필요 3(이름 "혼자 도전") · 4(동의 고지 §8.1 승인 — 확정 문안) · 6(결과 알림을 문구만
+> 갈라 보낸다)은 권고대로 확정했다. **5(늦은 첫 미달)는 권고와 다르게 "유예를 준다"로 정해졌고, 그 설계가 §1.7이다.**
+> 1·2는 원격 확인 질의(§9.1 Q1~Q5) 결과를 기다린다.
 
 ---
 
@@ -38,7 +42,8 @@
 | 증거는 앱 카메라 사진만, 촬영 시각 대조, 서버 시각 기준 | 그대로. 시작 사진에도 같은 가드. **봇 예외 문장을 지운다** → 조항 3 |
 | 기준은 AI가 만들고 생성자가 확정, 증명 불가 차단 | 새 도전은 그대로(`battle-criteria` 무변경). **다시 걸기는 지난 확정 기준 복사**(AI·캐시 무접촉) → 조항 4 |
 | 상태 전이 7개, 새 상태 금지, 속도전도 `judging`을 거친다 | 새 상태 없음. 혼자 도전은 `judging`을 **거치지 않는다**(AI 판정은 `active` 안에서 돈다 — "`judging`은 AI 판정 대기가 아니다"와 오히려 맞는다) → 조항 5 |
-| 마감, 기간 1~10080분, `settle_expired_battles` | 기간 제약 그대로. 혼자 도전은 `settle_expired_battles`가 보지 않고(그 함수는 `opponent_id is not null`만 본다 — 무변경) **새 cron 작업**이 본다. 마감은 판정을 대신하지 않는다(마감 전 제출의 판정이 마감 뒤에 끝나도 인정) |
+| 마감, 기간 1~10080분, `settle_expired_battles` | 기간 제약 그대로. 혼자 도전은 `settle_expired_battles`가 보지 않고(그 함수는 `opponent_id is not null`만 본다 — 무변경) **새 cron 작업**이 본다 |
+| **마감은 판정을 대신하지 않는다** | 그대로 지킨다: 마감 전 제출의 판정이 마감 뒤에 끝나도 인정한다. 한 걸음 더 — **판정이 늦어 첫 미달이 마감 직전·직후에 도착하면 재도전 유예(5분)를 준다**(§1.7). 판정 시각이 사용자의 재도전 기회를 빼앗으면 "마감(시계)이 판정(결과)을 대신하는" 것이 되므로, 유예는 그 조항을 적용한 결과다 → 조항 13 |
 | `draw`/`voided`/`disputed`를 합치지 않는다 | `draw`·`disputed` 미도달. `voided` = AI 판정이 재시도까지 실패(뜻 그대로) |
 | 점수표, 하한 0, 랭킹 없음 | 사람 대결 표 불변. 혼자 도전 지킴 +1 / 못 지킴 -1 / 무효·취소 0, 하한 0 → 조항 6 |
 | 한도는 기준 생성 10회 하나뿐 | 혼자 도전 하루 2회가 더 있다(봇전 하루 상한의 자리를 잇는다) → 조항 7 |
@@ -46,7 +51,7 @@
 | 모집 방식, 매칭 | 혼자 도전은 `pending`을 거치지 않아 모집 목록·`join_battle`·`cancel_battle`에 닿지 않는다 |
 | 포기 = 패배, `forfeited_by` | 혼자 도전 포기 = 못 지킴(포기), `forfeited_by` 기록 |
 | 대결은 2인만 | 혼자 도전은 참가자 행 **1개**. 3인 이상 구조는 만들지 않는다 |
-| 판정 로직은 DB/Edge, 화면은 표시만 | 결과·점수·연속 지킴 전부 서버. 앱의 카운트다운은 표시용이고 판단은 서버 시각 |
+| 판정 로직은 DB/Edge, 화면은 표시만 | 결과·점수·연속 지킴·유예 부여 전부 서버. 앱의 카운트다운은 표시용이고 판단은 서버 시각 |
 | 사용자 FK는 `profiles` | `solo_challenges.user_id → profiles(id)` |
 | 탈퇴: 묘비, 미종결 대결 `cancelled` | 그대로(`delete_account`가 이미 creator 기준으로 취소한다). 시작 사진 경로만 함께 끊는다 |
 
@@ -59,11 +64,12 @@
 5. 상태 전이 — 혼자 도전은 `active → finished | voided | cancelled`이고 `judging`을 거치지 않는다. `finished`의 "승자 있음"에 혼자 도전 예외.
 6. 점수 — 혼자 도전 지킴 +1 / 못 지킴(시작하지 않음·기준 미달·마감 지남·포기) -1 / 무효·취소 0, 하한 0, 점수는 섞고 승/패/무 전적은 섞지 않는다. **연속 지킴**(`player_stats.solo_streak`) 규칙 한 문단.
 7. 한도 — "혼자 도전 하루 2회(KST 자정, 시작 기준, 새 도전과 다시 걸기 합산, 무효만 반환)"를 더한다.
-8. 동의 — 거부 시 남는 것은 개인 할 일뿐, 철회는 진행 중 혼자 도전을 포기 처리한다.
-9. "연습 대결(봇전)" 조항 전체 → "혼자 도전" 조항으로 교체(시작 증명 5분, 마감 1~10080분, AI 판정 최대 2회, 다시 걸기, 연속 지킴, 동의 필요).
+8. 동의 — 거부 시 남는 것은 개인 할 일뿐, 철회는 진행 중 혼자 도전을 포기 처리한다(§8.1 확정 문안).
+9. "연습 대결(봇전)" 조항 전체 → "혼자 도전" 조항으로 교체(시작 증명 5분, 마감 1~10080분, AI 판정 최대 2회, 다시 걸기, 연속 지킴, 재도전 유예, 동의 필요).
 10. "현재 단계"의 봇전 문장과 friends 근거(spec "friends 근거" 절).
 11. 코딩 규칙 예외 "봇전 정산 깨우기(`settle_my_bot_battles`)" → **`settle_my_solo_challenges`**로 이름만 바꿔 같은 근거로 유지(§5.10).
-12. 알림 문구 두 자리 — `finished` 종결 알림이 `is_solo`일 때 "지켰어요/못 지켰어요"로 갈린다(같은 kind, 결정 필요 6).
+12. 알림 문구 두 자리 — `finished` 종결 알림이 `is_solo`일 때 "지켰어요/못 지켰어요"로 갈린다(같은 kind, 2026-12-01 오너 확정).
+13. "마감은 판정을 대신하지 않는다" 조항 뒤에 한 문장 — **혼자 도전의 첫 마무리 판정이 미달이고 그 기록 시각에 마감까지 5분이 남지 않았으면(이미 지났어도) 기록 시각부터 5분 동안 마지막 사진을 받는다**(`solo_challenges.retry_deadline_at`, 서버 시각). 사람 대결에는 없다.
 
 ---
 
@@ -86,21 +92,22 @@
 | 앱: `bot_battle_start_screen.dart`, `bot_self_judgment.dart`, `domain/bot_battle_rules.dart`, `data/bot_battle_setup.dart`, `botBattleSetupProvider`, `BattleRepository`의 봇 메서드 셋, `Battle.isBot`/`botJudge`, `BattleDetail`의 봇 getter·`_BotOpponentRow`·`_BotSettlePoll`·`_BotDoneTile`, 찾기 탭 `_BotBattleEntryCard`, `submitEvidence(selfVerdict:)`, `submissionErrorMessage(isBot:)` 분기, `strings.dart`의 `botBattle*` 전부 | 삭제(혼자 도전 쪽으로 옮겨 쓸 조각은 §5에 이름을 적었다) |
 | 테스트: `supabase/tests/bot_battle_rules.sql`, `bot_battle_flow_smoke.sql`, 봇 관련 Dart 테스트 | 삭제하고 §10의 혼자 도전 테스트로 대체 |
 
-### 0.2 바꾸는 것(혼자 도전 분기를 더하는 기존 함수)
+### 0.2 바꾸는 것(혼자 도전 분기를 더하는 기존 자리)
 
-| 함수 | 바뀌는 것 |
+| 자리 | 바뀌는 것 |
 |---|---|
-| `claim_ai_judgment`, `record_min_criteria_verdict`, `fail_ai_judgment` | "대결이 `judging`이어야 한다" → "`judging`이거나, **`is_solo`이고 `active`**". `record_min_criteria_verdict`는 끝에서 `resolve_battle` 대신 `settle_solo_challenge`를 부른다(혼자 도전일 때만) |
+| `claim_ai_judgment`, `record_min_criteria_verdict`, `fail_ai_judgment` | "대결이 `judging`이어야 한다" → "`judging`이거나, **`is_solo`이고 `active`**". `record_min_criteria_verdict`는 혼자 도전이면 **유예 부여(§1.7) → `settle_solo_challenge`**를 부르고 그 결과를 돌려준다 |
 | `accept_submission` | 혼자 도전이면 거부(`SOLO_WRONG_PATH`) — 사람 대결 제출 경로로 혼자 도전 규칙을 우회하지 못하게 |
 | `forfeit_battle` | 혼자 도전 분기(먼저 정산 → 이미 끝났으면 `SOLO_ALREADY_SETTLED`, 아니면 못 지킴(포기)) |
 | `withdraw_ai_consent`, `get_consent_withdrawal_impact` | 진행 중 혼자 도전을 포기 대상에 넣고, 확인 화면용 값(개수·제목·연속 지킴)을 돌려준다 |
 | `enqueue_deadline_reminders` | 봇 조건을 빼고 혼자 도전 조건을 더한다(§4.9) |
 | `delete_account` | 시작 사진 경로를 끊는 한 줄 |
 | `battles_finished_has_winner` | `or is_solo` |
+| Storage 업로드 정책 `participants can upload evidence to own folder` | `b.deadline_at > now()`에 **"또는 이 혼자 도전의 유예가 남았다"** 한 갈래(§1.7). 사람 대결 행에서는 그 갈래가 언제나 거짓 |
 
 ### 0.3 그대로 두는 것(한 줄도 고치지 않는다)
 
-`judging_gate`, `min_verdict_effect`, `mutual_speed_outcome`, `mutual_quality_outcome`, `outcome_score_delta`, `settle_expired_battles`(`opponent_id is not null` 필터가 혼자 도전을 이미 뺀다), `close_expired_judging_windows`, `void_battle`, `ensure_ai_judgment_job`, `record_superiority_verdict`, `record_ai_judgment_failure`, `dispatch_ai_judgments`, `create_battle`, `join_battle`, `cancel_battle`, `list_open_recruits`, `get_my_limits`, `begin_criteria_call`·`finish_criteria_call`·`fail_criteria_call`·`issue_cached_criteria_check`·`lookup_criteria_cache`·`put_criteria_cache`, `claim_notifications`, Storage 정책 전부, Edge `battle-criteria`·`judge-dispute`·`send-notifications`, `_shared/prompts.ts`·`dispute_judge.ts`·`gemini.ts`, 개인 투두·홈 위젯·알림함·별명.
+`judging_gate`, `min_verdict_effect`, `mutual_speed_outcome`, `mutual_quality_outcome`, `outcome_score_delta`, `settle_expired_battles`(`opponent_id is not null` 필터가 혼자 도전을 이미 뺀다), `close_expired_judging_windows`, `void_battle`, `ensure_ai_judgment_job`, `record_superiority_verdict`, `record_ai_judgment_failure`, `dispatch_ai_judgments`, `create_battle`, `join_battle`, `cancel_battle`, `list_open_recruits`, `get_my_limits`, `begin_criteria_call`·`finish_criteria_call`·`fail_criteria_call`·`issue_cached_criteria_check`·`lookup_criteria_cache`·`put_criteria_cache`, `claim_notifications`, Storage 정책 중 업로드 정책을 뺀 나머지(조회·삭제), Edge `battle-criteria`·`judge-dispute`·`send-notifications`, `_shared/prompts.ts`·`dispute_judge.ts`·`gemini.ts`, 개인 투두·홈 위젯·알림함·별명.
 
 ---
 
@@ -111,12 +118,12 @@
 | 안 | 판단 |
 |---|---|
 | (가) 별도 테이블 하나(`solo_challenges`에 제목·기준·상태·제출까지) | **기각.** `notification_outbox.battle_id`·`ai_judgment_jobs.battle_id`가 `battles`를 가리키고, Storage 업로드·조회 정책·`battle_submissions` RLS·`delete-account`의 폴더 삭제가 전부 `battles` 기준이다. N6(spec P0-6 "기존 kind 그대로")와 AI 재판정 잡을 쓰려면 이 일곱을 복제해야 한다 |
-| (나) `battles`에 혼자 도전 컬럼 아홉 개 | 기각. 사람 대결 행에서 영원히 null인 칸이 아홉 생기고, 시작 사진 경로가 `battles`에 섞여 증거 참조 검사(`isReferenced`)가 두 테이블을 보게 된다 — (다)와 비용이 같다 |
-| **(다) `battles.is_solo` 플래그 + `solo_challenges`(1:1 보조)** | **고른다.** 상태·제목·기준·마감·제출·잡·알림은 `battles` 쪽 기계를 그대로 타고, 혼자 도전에만 있는 사실(시작 창·시작 증명·시작 사진·판정 횟수·결과 사유·다시 걸기 출처)은 한 테이블에 모인다. 공용 함수는 `is_solo` 한 값으로 갈라 조인 없이 분기한다 |
+| (나) `battles`에 혼자 도전 컬럼 열 개 | 기각. 사람 대결 행에서 영원히 null인 칸이 열 개 생기고, 시작 사진 경로가 `battles`에 섞여 증거 참조 검사(`isReferenced`)가 두 테이블을 보게 된다 — (다)와 비용이 같다 |
+| **(다) `battles.is_solo` 플래그 + `solo_challenges`(1:1 보조)** | **고른다.** 상태·제목·기준·마감·제출·잡·알림은 `battles` 쪽 기계를 그대로 타고, 혼자 도전에만 있는 사실(시작 창·시작 증명·시작 사진·판정 횟수·재도전 유예·결과 사유·다시 걸기 출처)은 한 테이블에 모인다. 공용 함수는 `is_solo` 한 값으로 갈라 조인 없이 분기한다 |
 
 ### 1.2 AI 판정은 `active` 안에서 돈다 — `judging`을 쓰지 않는 이유
 
-마무리 사진이 미달이면 **마감 전에 다시 낼 수 있어야 한다**(R4). 판정 중에 `judging`으로 옮기면 재도전을 위해 `judging → active`로 **되돌아가는 전이**가 생긴다(지금 없는 전이). 그래서 혼자 도전은 판정 내내 `active`에 머물고, "판정 중"은 **내 제출 행의 `meets_criteria is null` + 잡 존재**가 말한다. CLAUDE.md의 "`judging`은 'AI 판정 대기'가 아니다"와도 맞는다.
+마무리 사진이 미달이면 **다시 낼 수 있어야 한다**(R4). 판정 중에 `judging`으로 옮기면 재도전을 위해 `judging → active`로 **되돌아가는 전이**가 생긴다(지금 없는 전이). 그래서 혼자 도전은 판정 내내 `active`에 머물고, "판정 중"은 **내 제출 행의 `meets_criteria is null` + 잡 존재**가 말한다. CLAUDE.md의 "`judging`은 'AI 판정 대기'가 아니다"와도 맞는다.
 
 대가: AI 잡 함수 셋의 상태 검사에 `or (is_solo and status = 'active')`가 붙는다. 사람 대결은 그 조건에 걸릴 수 없다(`is_solo`가 false).
 
@@ -125,20 +132,21 @@
 ```
 앱 업로드 → submit-solo-evidence(Edge, kind=finish)
   → accept_solo_evidence(RPC)  : 제출 행 + 판정 횟수 +1 + ensure_ai_judgment_job(min_criteria, 나)
-  → runDisputeJudgment(job_id) : claim → Gemini 1회 → record_min_criteria_verdict → settle_solo_challenge
-  → 응답 { judged: 'finished' | 'retry_scheduled' | 'skipped' | 'voided', battle_status, ... }
+  → runDisputeJudgment(job_id) : claim → Gemini 1회 → record_min_criteria_verdict
+                                  → (미달이면 유예 부여) → settle_solo_challenge
+  → 응답 { judged: 'finished' | 'active' | 'retry_scheduled' | 'skipped' | 'voided', battle_status, ... }
 ```
 
 - 판정 코드는 **`_shared/dispute_judge.ts`를 그대로 import**한다 — 질문·프롬프트·응답 검증·기록 함수가 사람 대결 재판정과 글자 그대로 같다(spec 합격선 "판정 질문이 같다").
-- 그 자리에서 실패하면 `record_ai_judgment_failure` → 기존 재시도(2·5·10분)를 cron(`ai-judge-tick`, 1분)이 잇는다. 4회 실패면 `void_battle` → 무효. **"자동 재시도까지 실패하면 무효"가 새 코드 없이 성립한다.**
+- 그 자리에서 실패하면 `record_ai_judgment_failure` → 기존 재시도(2·5·10분)를 cron(`ai-judge-tick`, 1분)이 잇는다. 4회 실패면 `void_battle` → 무효. **"자동 재시도까지 실패하면 무효"가 새 코드 없이 성립한다.** 그 재시도가 길어져 미달이 늦게 도착하는 경우가 §1.7의 유예다.
 - 같은 순간 cron의 `dispatch_ai_judgments`가 같은 잡을 부르면 `claim`의 `skip locked` + 임대가 한쪽만 통과시킨다. 진 쪽(Edge 인라인)은 `skipped`를 돌려주고 앱은 폴링으로 결과를 받는다.
 
 ### 1.4 결론은 순수 함수 하나 — `solo_outcome`
 
-결과를 정하는 시점이 다섯 군데(마무리 판정 기록, 시작 창 만료, 마감, 포기 전 정산, 화면의 깨우기)라, 그 판단을 **데이터를 읽지 않는 순수 함수 하나**로 모으고 다섯 자리는 그 함수를 부르기만 한다. 앱의 표시용 단계 함수(§5.4 `soloPhaseOf`)도 같은 표를 따른다(테스트로 두 표를 맞춘다).
+결과를 정하는 시점이 다섯 군데(마무리 판정 기록, 시작 창 만료, 마감·유예 만료, 포기 전 정산, 화면의 깨우기)라, 그 판단을 **데이터를 읽지 않는 순수 함수 하나**로 모으고 다섯 자리는 그 함수를 부르기만 한다. 앱의 표시용 단계 함수(§5.4 `soloPhaseOf`)도 같은 표를 따른다(테스트로 두 표를 맞춘다).
 
 ```
-solo_outcome(p_now, p_start_window_until, p_deadline_at,
+solo_outcome(p_now, p_start_window_until, p_deadline_at, p_retry_deadline_at /* null = 유예 없음 */,
              p_start_proved boolean, p_has_finish boolean,
              p_finish_meets boolean /* null = 판정 전 */, p_finish_count integer)
   returns text  -- 'wait' | 'kept' | 'not_started' | 'below_criteria' | 'deadline_passed'
@@ -146,11 +154,13 @@ solo_outcome(p_now, p_start_window_until, p_deadline_at,
 if not p_start_proved:
     return p_now >= p_start_window_until ? 'not_started' : 'wait'
 if p_has_finish:
-    if p_finish_meets is true  → 'kept'            -- 판정이 마감 뒤에 끝나도 인정(제출 시각은 마감 전)
-    if p_finish_meets is null  → 'wait'            -- AI 판정 중. 마감이 지나도 기다린다
+    if p_finish_meets is true  → 'kept'            -- 판정이 마감 뒤에 끝나도 인정(제출 시각은 받은 창 안)
+    if p_finish_meets is null  → 'wait'            -- AI 판정 중. 마감·유예가 지나도 기다린다
     -- 미달
-    if p_finish_count >= solo_finish_attempt_limit() or p_now >= p_deadline_at → 'below_criteria'
-    return 'wait'                                  -- 마감 전 재도전 가능
+    if p_finish_count >= solo_finish_attempt_limit() → 'below_criteria'
+    -- 재도전 마감 = 마감과 유예 마감 중 늦은 쪽(유예는 늘리기만 한다)
+    return p_now >= greatest(p_deadline_at, coalesce(p_retry_deadline_at, p_deadline_at))
+           ? 'below_criteria' : 'wait'
 else:
     return p_now >= p_deadline_at ? 'deadline_passed' : 'wait'
 ```
@@ -168,6 +178,47 @@ else:
 - `solo_challenges.result` ∈ `kept`·`not_started`·`below_criteria`·`deadline_passed`·`forfeit`(`voided`·`cancelled`면 null).
 - 점수는 `player_stats.score`에 섞이고(하한 0), 실제 반영값은 `battle_participants.score_delta_applied`에 남는다(기존 칸, 화면이 그대로 읽는다). `wins/losses/draws`는 건드리지 않는다.
 - 연속 지킴은 **`player_stats.solo_streak`**(새 칸). 그 테이블은 RLS가 **본인 행만** 내주고, 남에게 보이는 유일한 경로 `get_player_card`는 키를 골라 담으므로(`score·wins·losses·draws`) 새 칸이 새지 않는다 — spec "나만 본다"가 기존 구조로 지켜진다. 탈퇴 때 `player_stats` 행이 지워지므로 "계정과 함께 사라진다"도 그대로다.
+
+### 1.7 재도전 유예 — 판정이 늦어 첫 미달이 늦게 도착한 경우 (2026-12-01 오너 결정)
+
+**무엇을 막나.** 사용자는 마감 전에 냈는데, 우리 쪽 AI 판정(인라인 실패 → 2·5·10분 재시도)이 늦어 첫 미달이 마감 직전이나 마감 뒤에 도착하면 R4의 "한 번 더"가 사라진다. 결과를 가른 것이 사용자의 행동이 아니라 **판정이 끝난 시각**이 된다 — "마감은 판정을 대신하지 않는다"가 막으려는 바로 그 모양이다. 유예는 그 조항을 재도전에 적용한 것이다.
+
+| 항목 | 규칙 | 근거 |
+|---|---|---|
+| **조건** | 첫 마무리 판정(`finish_count = 1`)이 **미달**로 기록되는 순간(`record_min_criteria_verdict`의 트랜잭션 `now()` = 판정 기록 시각 T)에 **`deadline_at - T < 유예 길이`**(마감이 이미 지난 경우 포함) | 오너가 준 두 조건("마감 뒤에 기록" / "남은 시간이 재촬영에 부족")이 이 부등식 하나로 합쳐진다. 남은 시간이 유예 길이 이상이면 사용자는 원래 마감 안에서 같은 시간을 이미 갖는다 |
+| **길이** | **5분 고정**(`solo_retry_grace()`, 상수 함수가 유일한 출처) | ① 시작 증명 창과 **같은 길이** — "그 자리에 가서 사진 한 장 찍기에 충분하고, 미룰 틈은 작다"는 R9의 근거가 재촬영에도 그대로 맞는다. 앱에 시간 규칙이 둘(5분·N분)이 되지 않는다 ② 증거 가드의 촬영–수신 10분 대조 안에 들어간다 ③ 유예는 **우리 지연의 보상**이지 마감 연장이 아니므로 마감 길이에 비례시키지 않는다(긴 마감을 고른 사람에게 더 긴 유예를 줄 이유가 없다) |
+| **유예 마감** | `solo_challenges.retry_deadline_at = T + 5분`(서버 시각). 조건이 성립하지 않으면 null | 클라이언트 시간을 믿지 않는다. 조건상 언제나 `retry_deadline_at > deadline_at`이다(T + 5분 > 마감) |
+| **재도전 횟수** | **유예 안에서도 1회뿐**(R4 그대로, `finish_count ≤ 2`). 유예는 두 번째 사진을 받는 **시간**을 늘릴 뿐 횟수를 늘리지 않는다 | R4 |
+| **두 번째 판정** | 두 번째 판정에는 유예가 없다(두 번째가 최종). 두 번째 제출의 **판정**이 유예 뒤에 끝나는 것은 그대로 인정(마감 전 제출과 같은 규칙) | R4, "마감은 판정을 대신하지 않는다" |
+| **시작 증명 창과의 관계** | 무관. 첫 마무리 제출이 있었다는 것은 시작이 이미 증명됐다는 뜻이다(§1.5). 유예가 시작 창을 다시 열지 않고, 유예 중 시작 사진(`kind=start`)은 받지 않는다 | — |
+| **무엇을 받나** | 유예 중에는 **마지막 마무리 사진 하나만** 받는다. 증거 가드(경로·촬영 시각·10분 대조·시작 사진 재사용 금지·앱 카메라)는 전부 그대로 | 예외는 "마감 대신 유예 마감까지"라는 시각 하나뿐이다 |
+| **어디서 서버가 보나** | ① `accept_solo_evidence`의 마감 검사 ② Storage 업로드 정책의 마감 검사 ③ `solo_outcome` — 세 곳이 같은 식 `greatest(deadline_at, coalesce(retry_deadline_at, deadline_at))`를 쓴다 | 업로드 정책을 넓히지 않으면 사진이 버킷에 올라가지 못해 유예가 이름뿐이 된다 |
+| **정산** | cron·깨우기는 `deadline_at <= now()`인 행을 집고 `settle_solo_challenge` → `solo_outcome`이 유예 중이면 `wait`을 돌려 **건드리지 않는다**. 유예 마감이 지나면 다음 tick(최대 60초) 또는 화면의 깨우기가 `below_criteria`로 끝낸다 | 정산 함수를 새로 만들지 않는다. 선별 조건이 이미 유예 중인 행을 포함하므로(마감이 지났다) 놓치지 않는다 |
+| **포기·철회·탈퇴** | 유예 중에도 진행 중(`wait`)이므로 포기 = 못 지킴(포기), 철회 = 포기, 탈퇴 = 취소. 기존 규칙 그대로 | — |
+| **하루 2회·점수·연속 지킴** | **아무것도 바뀌지 않는다.** 유예는 새 도전이 아니고(행이 늘지 않는다), 결과표(§3.2)의 같은 줄로 끝난다(재제출 통과 = 2번 kept, 재제출 미달·유예 안 재제출 없음 = 5·6번 below) | — |
+| **마감 임박 알림(N6)** | 유예에는 **보내지 않는다.** N6는 원래 마감 기준으로 한 번뿐이고(dedup), `claim_notifications`가 마감 뒤에 집힌 `deadline_soon`을 버린다. "마감까지 N분"을 유예 마감으로 바꿔 보내면 새 사실이라 새 kind가 필요하다(범위 밖) | spec "새 알림 종류 없음" |
+| **결과 알림** | 유예가 생긴 순간에는 보내지 않는다(아직 결과가 없다). 끝나면 기존 `finished`(혼자 도전 문구) | — |
+| **대가** | 판정이 늦을 때 사용자가 앱을 떠나 있으면 유예를 모른 채 지나간다(알림이 없다). 앱 안에서 기다리는 사람(인라인 판정 40초, 화면 폴링)에게는 그 자리에서 보인다 | 판정 지연 중 화면 문구가 "결과가 늦으면 다시 낼 시간을 5분 드려요"를 미리 말한다(§5.4) |
+
+**부여하는 자리는 하나다.** `record_min_criteria_verdict`의 혼자 도전 분기:
+
+```
+if v_battle.is_solo then
+  -- 유예 부여: 첫 판정이 미달이고, 기록 시각에 마감까지 유예 길이만큼 남지 않았다
+  update solo_challenges
+     set retry_deadline_at = now() + solo_retry_grace()
+   where battle_id = v_job.battle_id
+     and p_meets is false
+     and finish_count = 1
+     and retry_deadline_at is null
+     and v_battle.deadline_at - now() < solo_retry_grace();
+  return jsonb_build_object('result', settle_solo_challenge(v_job.battle_id));
+end if;
+```
+
+- 같은 트랜잭션에서 정산하므로 "미달 기록 → 정산이 마감 경과를 보고 below로 끝냄"이 유예 부여보다 먼저 일어날 수 없다.
+- `retry_deadline_at is null` 조건으로 **한 번만** 부여된다(같은 잡이 두 번 기록될 수는 없지만 이중 안전).
+- 판정이 **무효**로 끝나는 경로(`fail_ai_judgment`)에는 유예가 없다 — 무효는 점수·횟수를 돌려받는 다른 결과다.
 
 ---
 
@@ -195,7 +246,7 @@ create index battles_solo_active_idx on public.battles (deadline_at) where is_so
 ```
 
 - 봇 제약이 남는 경우(결정 필요 2의 B안)에는 `battles_solo_shape_check`에 `and not is_bot`을 더한다.
-- `title`(1~60), `min_criteria`(`is_criteria_list`), `duration_minutes`(1~10080), `started_at`, `deadline_at`, `criteria_version`(1 고정)은 기존 칸·기존 제약 그대로. **마감 테두리가 사람 대결과 같은 제약 하나에서 나온다**(R3 "기간 규칙이 둘이 되지 않는다").
+- `title`(1~60), `min_criteria`(`is_criteria_list`), `duration_minutes`(1~10080), `started_at`, `deadline_at`, `criteria_version`(1 고정)은 기존 칸·기존 제약 그대로. **마감 테두리가 사람 대결과 같은 제약 하나에서 나온다**(R3 "기간 규칙이 둘이 되지 않는다"). 유예는 `deadline_at`을 고치지 않는다(마감은 사용자가 정한 약속 그대로 남는다).
 - RLS: 기존 "participants can view their battles"가 creator에게만 내준다(opponent null). "anyone can view open recruiting battles"는 `pending`만이라 혼자 도전이 걸리지 않는다. 쓰기 정책 없음(그대로).
 
 ### 2.2 `solo_challenges` (신규, 1:1)
@@ -211,12 +262,14 @@ create table public.solo_challenges (
   start_captured_at timestamptz,
   finish_count smallint not null default 0
     check (finish_count between 0 and 2),             -- 받아들인 마무리 제출 수 = 판정 요청 수
+  retry_deadline_at timestamptz,                      -- 재도전 유예 마감(§1.7). 서버만 쓴다
   result text check (result in ('kept','not_started','below_criteria','deadline_passed','forfeit')),
   result_at timestamptz,
   replay_of uuid references public.battles (id),      -- 다시 걸기의 출처
   created_at timestamptz not null default now(),
   constraint solo_start_proof_pair check ((start_proved_at is null) = (start_proof is null)),
   constraint solo_start_photo_pair check ((start_proof = 'photo') = (start_captured_at is not null)),
+  constraint solo_retry_grace_check check (retry_deadline_at is null or finish_count >= 1),
   constraint solo_result_pair check ((result is null) = (result_at is null))
 );
 
@@ -228,7 +281,8 @@ revoke insert, update, delete on public.solo_challenges from anon, authenticated
 ```
 
 - `start_photo_path` 페어 검사를 CHECK에 넣지 않는 이유: 탈퇴가 경로만 null로 만든다(`battle_submissions.object_path`와 같은 규칙).
-- 상한 2와 5분은 아래 함수 둘이 **유일한 출처**다(CHECK의 2는 같은 값을 적은 이중 안전장치이고, 바꿀 때 함께 고친다는 주석을 단다).
+- `retry_deadline_at > battles.deadline_at`은 테이블을 넘는 조건이라 CHECK로 못 쓴다. 부여 식(§1.7)이 그것을 보장하고 스모크가 고정한다(§10.1 #11b).
+- 상한 2와 5분은 아래 상수 함수가 **유일한 출처**다(CHECK의 2는 같은 값을 적은 이중 안전장치이고, 바꿀 때 함께 고친다는 주석을 단다).
 
 ### 2.3 상수 함수(내부 전용, EXECUTE 전부 회수)
 
@@ -236,8 +290,10 @@ revoke insert, update, delete on public.solo_challenges from anon, authenticated
 |---|---|---|
 | `solo_daily_limit()` | `2` | 시작 RPC 둘, `get_solo_setup` |
 | `solo_start_window()` | `interval '5 minutes'` | `start_solo_row`, `get_solo_setup` |
+| `solo_retry_grace()` | `interval '5 minutes'` | `record_min_criteria_verdict` 혼자 도전 분기, `get_solo_setup` |
 | `solo_finish_attempt_limit()` | `2` | `accept_solo_evidence`, `solo_outcome` |
-| `solo_daily_used(p_user uuid)` | 오늘(KST) 시작한 혼자 도전 수, `status <> 'voided'` | 위와 같다 |
+| `solo_resubmit_until(p_deadline_at, p_retry_deadline_at)` | `greatest(p_deadline_at, coalesce(p_retry_deadline_at, p_deadline_at))` | `accept_solo_evidence`, `solo_outcome`, Storage 업로드 정책 — **세 자리가 같은 식을 쓰게 하는 함수**. Storage 정책 식에서 쓰므로 `authenticated`에 EXECUTE를 준다(`bot_user_id()` 선례와 같은 이유) |
+| `solo_daily_used(p_user uuid)` | 오늘(KST) 시작한 혼자 도전 수, `status <> 'voided'` | 시작 RPC 둘, `get_solo_setup` |
 
 `solo_daily_used`는 봇전의 계수 식을 그대로 옮긴다(원장 없이 `battles`를 센다, 경계 = KST 자정, `battles_solo_creator_started_idx`를 탄다). **포기·시작 증명 실패·지킴·못 지킴은 세고, 무효만 빼서 반환한다**(spec). 새 도전과 다시 걸기가 같은 행을 만드므로 **합산이 구조로 성립한다.**
 
@@ -289,26 +345,26 @@ alter table public.player_stats
                    └─ 탈퇴(delete_account) ...........................> cancelled
 ```
 
-`pending`·`judging`·`draw`·`disputed`는 제약(`battles_solo_status_check`)으로 도달 불가.
+`pending`·`judging`·`draw`·`disputed`는 제약(`battles_solo_status_check`)으로 도달 불가. 재도전 유예는 상태가 아니라 `active` 안의 시각 하나(`retry_deadline_at`)다.
 
 ### 3.2 spec "승리의 의미와 점수" 표 → 서버 값
 
 | # | 끝난 모양 | `solo_outcome` 입력(결정 시점) | status / result | 점수 | `solo_streak` | 판정 잡 |
 |---|---|---|---|---|---|---|
 | 1 | 시작 증명 → 마무리 통과(마감 전 제출) | proved, finish, meets=true | finished / kept | +1 | +1 | 1 |
-| 2 | 시작 증명 → 미달 → 재제출 통과 | proved, finish, meets=true, count=2 | finished / kept | +1 | +1 | 2 |
+| 2 | 시작 증명 → 미달 → 재제출 통과(유예 안 재제출 포함) | proved, finish, meets=true, count=2 | finished / kept | +1 | +1 | 2 |
 | 3 | 창 안 마무리 통과(시작 사진 없음) | proved(`finish`), meets=true | finished / kept | +1 | +1 | 1 |
 | 4 | 창 안에 아무것도 없음 | not proved, now ≥ window | finished / not_started | -1 | 0 | 0 |
 | 5 | 미달 → 재제출도 미달 | finish, meets=false, count=2 | finished / below_criteria | -1 | 0 | 2 |
-| 6 | 미달 → 마감까지 재제출 없음 | finish, meets=false, count=1, now ≥ deadline | finished / below_criteria | -1 | 0 | 1 |
+| 6 | 미달 → 재제출 기한(마감, 유예가 있으면 유예 마감)까지 재제출 없음 | finish, meets=false, count=1, now ≥ `solo_resubmit_until` | finished / below_criteria | -1 | 0 | 1 |
 | 7 | 시작 증명 뒤 마감까지 마무리 없음 | proved, no finish, now ≥ deadline | finished / deadline_passed | -1 | 0 | 0 |
-| 8 | 포기(철회 포함) | (`wait`일 때만) | finished / forfeit | -1 | 0 | 0~1(진행 중 잡 삭제) |
+| 8 | 포기(철회 포함, 유예 중 포함) | (`wait`일 때만) | finished / forfeit | -1 | 0 | 0~1(진행 중 잡 삭제) |
 | 9 | AI 판정이 재시도까지 실패 | — | voided / null | 0, 하루 횟수 반환(계수에서 빠짐) | 그대로 | 1~2 + 재시도 |
 | 10 | 탈퇴 | — | cancelled / null | 0 | 행 삭제 | — |
 | 11 | 걸지 않음 | — | — | — | **그대로**(어떤 코드도 건드리지 않는다) | — |
 
-- "마감 전(서버 시각)에 확정된 제출" — `accept_solo_evidence`가 `deadline_at <= now()`면 거부하므로, 판정이 마감 뒤에 끝나도 `kept`의 제출은 언제나 마감 전이다.
-- **AI 지연과 재도전**: 첫 판정이 재시도로 늦어져 미달이 **마감 뒤에** 도착하면 6번(재도전 기회 없음)이 된다. spec 문장("마감 전에 한 번 더") 그대로이고, 대안은 결정 필요 5.
+- "마감 전(서버 시각)에 확정된 제출" — `accept_solo_evidence`가 재제출 기한(`solo_resubmit_until`)이 지나면 거부하므로, `kept`의 제출은 언제나 마감 안 또는 **우리 판정 지연으로 생긴 유예 안**이다. 판정 자체가 그 뒤에 끝나는 것은 그대로 인정한다.
+- 늦은 첫 미달은 §1.7의 유예로 2번 또는 6번이 된다(재도전 기회가 판정 시각 때문에 사라지지 않는다).
 
 ### 3.3 `finalize_solo_challenge(p_battle_id, p_result)` (내부 전용)
 
@@ -320,7 +376,7 @@ alter table public.player_stats
    - **같은 사용자의 결과는 이 잠금으로 직렬화되어 "확정된 서버 시각 순서"로 반영된다**(R10 "순서"). 동시 진행 도전이 여럿이어도 뒤섞이지 않는다.
 5. `battle_participants.score_delta_applied = new - old`(outcome은 null).
 6. `delete from ai_judgment_jobs where battle_id = …`(남은 잡 정리 — `resolve_battle`과 같은 이유).
-7. 포기가 아니면 `enqueue_notification(creator, 'finished', …, payload {title, battle_type, is_solo: true, solo_result, score_delta})`(결정 필요 6).
+7. 포기가 아니면 `enqueue_notification(creator, 'finished', …, payload {title, battle_type, is_solo: true, solo_result, score_delta})`(2026-12-01 오너 확정).
 
 `kept` 외의 모든 결과가 -1이고 `solo_streak`를 0으로 만든다 — **동의 철회로 인한 포기도 예외 없이 끊는다**(R10).
 
@@ -332,7 +388,7 @@ alter table public.player_stats
 
 - 앱 RPC: `security definer set search_path = public`, **첫 문장** `if auth.uid() is null then raise exception '로그인이 필요합니다.'`(2차 리뷰 제안 3 — 가드 앞에 다른 함수 호출을 두지 않는다), `revoke execute … from public, anon` + `grant … to authenticated`.
 - Edge 전용: 로그인 가드 없음(주석에 예외 이유), `revoke … from public, anon, authenticated` + `grant … to service_role`. 사용자 id는 Edge가 JWT로 검증해 넘긴다.
-- cron·내부 전용: 가드 없음(주석), EXECUTE 전부 회수.
+- cron·내부 전용: 가드 없음(주석), EXECUTE 전부 회수. 예외: `solo_resubmit_until`은 Storage 정책 식에 들어가므로 `authenticated`에 EXECUTE를 주고(`public, anon`은 회수) 주석에 이유를 적는다.
 - 참가자 검사는 `is distinct from`. 오류는 `raise exception using message = '<한국어>', hint = '<CODE>'`.
 - 드롭·재생성한 함수는 같은 파일에서 GRANT를 다시 쓴다.
 
@@ -340,17 +396,17 @@ alter table public.player_stats
 
 | 함수 | 인자 | 반환 | 호출자 | 권한 |
 |---|---|---|---|---|
-| `get_solo_setup()` | — | `jsonb {daily_limit, daily_left, streak, start_window_seconds, finish_attempt_limit}` | 앱(입구·시작·다시 걸기) | authenticated |
+| `get_solo_setup()` | — | `jsonb {daily_limit, daily_left, streak, start_window_seconds, retry_grace_seconds, finish_attempt_limit}` | 앱(입구·시작·다시 걸기) | authenticated |
 | `start_solo_challenge(p_check_id uuid, p_duration_minutes integer)` | 기준 증서, 마감(분) | `uuid` | 앱(새 도전) | authenticated |
 | `start_solo_replay(p_source_battle_id uuid, p_duration_minutes integer)` | 지난 혼자 도전, 마감(분) | `uuid` | 앱(다시 걸기) | authenticated |
 | `settle_my_solo_challenges()` | — | `integer`(이번에 끝난 수) | 앱(깨우기) | authenticated |
 | `accept_solo_evidence(p_user_id uuid, p_battle_id uuid, p_object_path text, p_captured_at timestamptz, p_kind text)` | `p_kind` ∈ `start`/`finish` | `jsonb` | Edge `submit-solo-evidence` | service_role |
 | `start_solo_row(p_user, p_title, p_min_criteria, p_duration_minutes, p_replay_of)` | — | `uuid` | 시작 RPC 둘 | 내부(invoker, 전부 회수) |
 | `solo_outcome(…)` | §1.4 | `text` | 아래 정산 | 내부(immutable 순수, 전부 회수) |
-| `settle_solo_challenge(p_battle_id uuid)` | — | `text`(정산 뒤 status) | 아래 넷 | 내부(전부 회수) |
+| `settle_solo_challenge(p_battle_id uuid)` | — | `text`(정산 뒤 status) | 아래 넷 + `record_min_criteria_verdict` | 내부(전부 회수) |
 | `finalize_solo_challenge(p_battle_id uuid, p_result text)` | — | `void` | 정산·포기 | 내부(invoker, 전부 회수) |
 | `settle_due_solo_challenges()` | — | `integer` | cron | 내부(전부 회수) |
-| 상수 함수 넷(§2.3) | — | — | 위 | 내부 |
+| 상수 함수(§2.3) | — | — | 위 | 내부(`solo_resubmit_until`만 authenticated) |
 
 ### 4.3 시작 RPC 본문
 
@@ -379,40 +435,44 @@ alter table public.player_stats
 1. `p_user_id`·경로·촬영 시각 null 거부(기존 `accept_submission` 첫 세 줄과 같다 — **사진 없는 제출 불가**).
 2. `battles` 행 `for update`. 없으면 예외. `not is_solo` → `SOLO_WRONG_PATH`. `p_user_id is distinct from creator_id` → 예외.
 3. `p_kind not in ('start','finish')` → `BAD_REQUEST` 계열 예외.
-4. `status <> 'active'` → `SUBMISSION_LOCKED`. `deadline_at <= now()` → `DEADLINE_PASSED`.
-5. 경로 위조(`battle_id/user_id/%`), `p_captured_at < started_at` → `CAPTURED_BEFORE_START`, `|now - captured| ≥ 600초` → `CAPTURE_TIME_MISMATCH`. **사람 대결과 같은 문장·같은 힌트**.
-6. `solo_challenges` 행 `for update`.
-7. **start**
+4. `status <> 'active'` → `SUBMISSION_LOCKED`.
+5. `solo_challenges` 행 `for update`.
+6. **마감 검사**: `start`는 `deadline_at <= now()` → `DEADLINE_PASSED`. `finish`는 **`solo_resubmit_until(deadline_at, retry_deadline_at) <= now()`** → `DEADLINE_PASSED`(유예는 `finish_count = 1`인 미달 뒤에만 non-null이므로, 첫 마무리 제출은 사실상 원래 마감으로 검사된다).
+7. 경로 위조(`battle_id/user_id/%`), `p_captured_at < started_at` → `CAPTURED_BEFORE_START`, `|now - captured| ≥ 600초` → `CAPTURE_TIME_MISMATCH`. **사람 대결과 같은 문장·같은 힌트**.
+8. **start**
    - `start_proved_at is not null` → `START_ALREADY_PROVEN`(받아들여진 시작 사진은 한 장).
    - `now() >= start_window_until` → `START_WINDOW_CLOSED`.
    - `start_proved_at = now(), start_proof = 'photo', start_photo_path, start_captured_at` 기록.
    - **동의 검사 없음, 잡 없음, AI 0회.** 반환 `{kind:'start', battle_status:'active'}`.
-8. **finish**
+9. **finish**
    - **동의 검사**(사진이 Google로 나간다 — 철회 뒤 남은 판이 있더라도 여기서 막는다).
    - `start_proved_at is null and now() >= start_window_until` → `START_WINDOW_CLOSED`.
    - `p_object_path = start_photo_path` → `SOLO_START_PHOTO_REUSED`(시작 사진을 마무리로 돌려 쓰지 못한다).
    - 내 제출 행이 있고 `meets_criteria is null` → `SOLO_JUDGING`(판정 중에는 못 낸다).
-   - `finish_count >= solo_finish_attempt_limit()` → `SOLO_NO_ATTEMPTS_LEFT`.
+   - `finish_count >= solo_finish_attempt_limit()` → `SOLO_NO_ATTEMPTS_LEFT`(유예 안에서도 1회뿐).
    - 제출 행 insert 또는 덮어쓰기(`object_path, captured_at, submitted_at = now(), meets_criteria = null, verdict_source = null, reason = null, ai_model = null`), 참가자 `has_submitted = true`.
    - `finish_count = finish_count + 1`. 시작 미증명이면 `start_proved_at = now(), start_proof = 'finish'`.
    - `ensure_ai_judgment_job(p_battle_id, 'min_criteria', p_user_id)` → 그 잡 id를 읽어 반환(이전 잡은 판정 기록 때 지워졌으므로 unique에 걸리지 않는다).
    - 반환 `{kind:'finish', job_id, replaced_object_path, battle_status:'active'}`.
 
-**만료된 창에서의 거부가 정산을 되돌리는 문제**: 7·8의 `START_WINDOW_CLOSED`는 예외라 같은 트랜잭션의 어떤 정산도 남기지 않는다. 그래서 이 함수는 정산하지 않는다 — 결과(`not_started`)는 입력이 같으면 누가 쓰든 같고, 앱이 `settle_my_solo_challenges()`를 불러 바로 쓰거나 cron이 1분 안에 쓴다(`forfeit_battle` 봇 분기와 같은 판단).
+**만료된 창·기한에서의 거부가 정산을 되돌리는 문제**: `START_WINDOW_CLOSED`·`DEADLINE_PASSED`는 예외라 같은 트랜잭션의 어떤 정산도 남기지 않는다. 그래서 이 함수는 정산하지 않는다 — 결과는 입력이 같으면 누가 쓰든 같고, 앱이 `settle_my_solo_challenges()`를 불러 바로 쓰거나 cron이 1분 안에 쓴다(`forfeit_battle` 봇 분기와 같은 판단).
 
 ### 4.5 정산과 포기
 
 **`settle_solo_challenge(p_battle_id)`** — 멱등
 - 행 잠금 → `is_solo and status = 'active'`가 아니면 현재 status 반환.
-- `solo_challenges`와 내 제출 행을 읽어 `solo_outcome(now(), …)`.
+- `solo_challenges`와 내 제출 행을 읽어 `solo_outcome(now(), …, retry_deadline_at, …)`.
 - `wait`이 아니면 `finalize_solo_challenge(p_battle_id, result)`. status 반환.
 - 몇 번, 언제 불려도 결과가 같다(입력이 서버가 과거에 찍은 시각과 AI 결론뿐이다).
 
 **`settle_due_solo_challenges()`** — cron
 - `battles b join solo_challenges s` where `b.is_solo and b.status = 'active' and ((s.start_proved_at is null and s.start_window_until <= now()) or b.deadline_at <= now())` → `for update of b skip locked` → 행마다 `settle_solo_challenge`, 예외는 행마다 흡수(`raise warning`).
+- **유예 중인 행도 이 선별에 들어온다**(마감이 지났으므로). `solo_outcome`이 `wait`을 돌려 건드리지 않고, 유예 마감이 지난 첫 tick에 `below_criteria`로 끝난다. 판정 중(`meets is null`)인 행도 같은 방식으로 기다린다. 이런 행은 사용자당 하루 최대 두 개라 매 분 다시 집혀도 비용이 작다.
 
 **`settle_my_solo_challenges()`** — 앱 깨우기
 - 가드 → 위와 같은 선별에 `b.creator_id = auth.uid()` → 행마다 정산, **예외 흡수**(내 대결 탭이 목록을 읽기 전에 부르므로 한 판의 예외가 탭 전체를 오류로 만들지 않게 — 봇 선례 그대로). 인자 없음, 시각 판단 전부 서버.
+
+**`record_min_criteria_verdict` 혼자 도전 분기**: §1.7의 유예 부여 후 `settle_solo_challenge` 결과를 `result`로 돌려준다(`finished` 또는 `active`). 사람 대결은 지금처럼 `resolve_battle`.
 
 **`forfeit_battle` 혼자 도전 분기** (기존 사람 대결 경로 앞에)
 ```
@@ -425,10 +485,10 @@ if v_battle.is_solo then
   return;
 end if;
 ```
-- AI 판정 중(`wait`)의 포기는 받는다(결과가 아직 없다). 늦게 온 판정은 `record_min_criteria_verdict`가 잡이 없거나 종결을 보고 버린다.
+- AI 판정 중·유예 중(`wait`)의 포기는 받는다(결과가 아직 없다). 늦게 온 판정은 `record_min_criteria_verdict`가 잡이 없거나 종결을 보고 버린다.
 - 거부 예외가 정산까지 되돌리는 것은 맞다(결과는 cron·깨우기가 같은 값으로 쓴다).
 
-**`withdraw_ai_consent`**: 기존 사람 대결 포기 루프는 그대로(`not is_solo` 조건 — 봇 이전 정의에는 봇 조건이 없었다), 그 뒤에 **혼자 도전 루프**: 진행 중 혼자 도전마다 `settle_solo_challenge` → 아직 `active`면 `finalize_solo_challenge(id, 'forfeit')`. **예외를 던지는 `forfeit_battle`을 부르지 않는다**(한 판이 그 사이 끝나 있으면 철회 전체가 실패하므로). 반환 `{forfeited, cancelled, solo_forfeited}`.
+**`withdraw_ai_consent`**: 기존 사람 대결 포기 루프에 `and not is_solo`(봇 이전 정의에는 봇 조건이 없었다), 그 뒤에 **혼자 도전 루프**: 진행 중 혼자 도전마다 `settle_solo_challenge` → 아직 `active`면 `finalize_solo_challenge(id, 'forfeit')`. **예외를 던지는 `forfeit_battle`을 부르지 않는다**(한 판이 그 사이 끝나 있으면 철회 전체가 실패하므로). 반환 `{forfeited, cancelled, solo_forfeited}`.
 
 **`get_consent_withdrawal_impact`**: 반환을 넓힌다(키 기준 파싱이라 기존 앱도 깨지지 않는다).
 
@@ -442,11 +502,11 @@ end if;
 }
 ```
 
-### 4.6 되돌리고 분기를 더하는 기존 함수 — 기준 파일
+### 4.6 되돌리고 분기를 더하는 기존 자리 — 기준 파일
 
-봇 분기가 들어간 정의(20261120·20261127)는 **기준으로 쓰지 않는다.** 아래 "봇 이전 마지막 정의"를 그대로 복사한 뒤 표의 변경만 더한다. 전부 `create or replace`(시그니처 유지)이고 `accept_submission`만 드롭·재생성이다.
+봇 분기가 들어간 정의(20261120·20261127)는 **기준으로 쓰지 않는다.** 아래 "봇 이전 마지막 정의"를 그대로 복사한 뒤 표의 변경만 더한다. 함수는 전부 `create or replace`(시그니처 유지)이고 `accept_submission`만 드롭·재생성이다.
 
-| 함수 | 기준 파일(봇 이전 마지막 정의) | 더하는 것 |
+| 자리 | 기준 파일(봇 이전 마지막 정의) | 더하는 것 |
 |---|---|---|
 | `enqueue_notification` | `20260920120000_push_tokens_and_outbox.sql` | 없음(봇 가드 제거만) |
 | `open_judging_window` | `20261103120000_notification_events.sql` | 없음 |
@@ -459,15 +519,17 @@ end if;
 | `withdraw_ai_consent`·`get_consent_withdrawal_impact` | `20260916120000_ai_consent.sql` | §4.5 |
 | `enqueue_deadline_reminders` | `20261124120000_deadline_reminders.sql` | §4.9 |
 | `delete_account` | `20261124140000_nickname.sql` | 3번 단계 뒤 `update solo_challenges set start_photo_path = null where user_id = v_user_id;` |
-| `claim_ai_judgment`·`record_min_criteria_verdict`·`fail_ai_judgment` | `20261029120000_ai_rejudgment.sql` | 상태 검사에 `or (is_solo and status = 'active')`, `record_min_criteria_verdict`는 혼자 도전이면 끝에서 `settle_solo_challenge` 결과를 돌려준다 |
+| `claim_ai_judgment`·`fail_ai_judgment` | `20261029120000_ai_rejudgment.sql` | 상태 검사에 `or (is_solo and status = 'active')` |
+| `record_min_criteria_verdict` | `20261029120000_ai_rejudgment.sql` | 상태 검사 같은 갈래 + 끝의 혼자 도전 분기(§1.7 유예 부여 → `settle_solo_challenge`) |
+| Storage 정책 `participants can upload evidence to own folder` | `20260922120000_judging_window.sql`(`drop policy` → `create policy`) | `and b.deadline_at > now()`를 `and (b.deadline_at > now() or (b.is_solo and exists (select 1 from public.solo_challenges s where s.battle_id = b.id and public.solo_resubmit_until(b.deadline_at, s.retry_deadline_at) > now())))`로. 사람 대결 행은 `b.is_solo`가 false라 앞 갈래만 남는다 |
 
-**사람 대결 회귀의 근거**: 위 표의 기준 파일은 각 함수의 "봇이 들어오기 직전" 정의이고, 2026-11-20 이후 사람 대결 쪽 변경은 봇 마이그레이션 안에서 **봇 분기를 더한 것뿐**이었다(1차·2차 design이 "사람 대결 경로는 한 글자도 바뀌지 않았다"고 기록, 2차 리뷰가 대조). 단 `accept_submission`의 반환 `battle_status`를 "창을 연 뒤 다시 읽는다"로 바꾼 1차의 변경(④)은 사람 대결에서 값이 같으므로 **어느 쪽을 써도 된다** — 1차 정의의 그 줄을 남기는 쪽을 권한다(재조회가 더 정직하다).
+**사람 대결 회귀의 근거**: 위 표의 기준 파일은 각 자리의 "봇이 들어오기 직전" 정의이고, 2026-11-20 이후 사람 대결 쪽 변경은 봇 마이그레이션 안에서 **봇 분기를 더한 것뿐**이었다(1차·2차 design이 "사람 대결 경로는 한 글자도 바뀌지 않았다"고 기록, 2차 리뷰가 대조). 단 `accept_submission`의 반환 `battle_status`를 "창을 연 뒤 다시 읽는다"로 바꾼 1차의 변경(④)은 사람 대결에서 값이 같으므로 **어느 쪽을 써도 된다** — 1차 정의의 그 줄을 남기는 쪽을 권한다(재조회가 더 정직하다).
 
 ### 4.7 Edge Function
 
 | 함수 | 조치 |
 |---|---|
-| **`submit-solo-evidence`(신규)** | JWT로 사용자 확인 → `parseSubmitSoloEvidenceRequest`(`battle_id`, `object_path`, `captured_at`, `kind` ∈ `start`/`finish`) → `evidenceExists`(올라가 있지 않으면 `BAD_REQUEST`) → `accept_solo_evidence` → 거부면 `removeIfUnreferenced` + 힌트 코드 응답 → `finish`면 밀려난 사진 정리 후 **`runDisputeJudgment(service, job_id)`를 그 자리에서 한 번** → 응답 `{kind, battle_status, judged}`(`judged`: `finished`/`judging`/`retry_scheduled`/`voided`/`skipped`, start면 null). verify_jwt 기본(true) |
+| **`submit-solo-evidence`(신규)** | JWT로 사용자 확인 → `parseSubmitSoloEvidenceRequest`(`battle_id`, `object_path`, `captured_at`, `kind` ∈ `start`/`finish`) → `evidenceExists`(올라가 있지 않으면 `BAD_REQUEST`) → `accept_solo_evidence` → 거부면 `removeIfUnreferenced` + 힌트 코드 응답 → `finish`면 밀려난 사진 정리 후 **`runDisputeJudgment(service, job_id)`를 그 자리에서 한 번** → 응답 `{kind, battle_status, judged}`(`judged`: `finished`/`active`/`retry_scheduled`/`voided`/`skipped`, start면 null). verify_jwt 기본(true) |
 | `submit-evidence` | **되돌린다**: `p_self_verdict`를 보내지 않고 `parseSubmitEvidenceRequest`의 `self_verdict` 파싱을 지운다. 혼자 도전 id로 부르면 `accept_submission`이 `SOLO_WRONG_PATH`로 거부 → `BAD_REQUEST`로 응답 |
 | `_shared/evidence_storage.ts` | `isReferenced`가 `battle_submissions.object_path` **또는 `solo_challenges.start_photo_path`**를 본다(거부된 마무리 요청에 시작 사진 경로를 넣어 그 사진을 지우게 하는 길을 막는다). `removeUserEvidence`는 무변경(시작 사진도 `battleId/userId/` 폴더에 있고 creator 참가자 행이 있어 `delete-account`가 그 폴더를 이미 훑는다) |
 | `_shared/errors.ts` | 코드 추가: `SOLO_DAILY_LIMIT`(429), `SOLO_DURATION_INVALID`(400), `SOLO_REPLAY_INVALID`(409), `START_WINDOW_CLOSED`(422), `START_ALREADY_PROVEN`(422), `SOLO_JUDGING`(409), `SOLO_NO_ATTEMPTS_LEFT`(422), `SOLO_START_PHOTO_REUSED`(400), `SOLO_WRONG_PATH`(400), `SOLO_ALREADY_SETTLED`(409) |
@@ -483,14 +545,15 @@ end if;
 | `ai-judge-tick`(1분) | 무변경 — 혼자 도전의 재시도도 이 작업이 보낸다 |
 | `notify-tick`(1분) | 명령 무변경(함수 본문만 §4.9) |
 
-작업 수는 5개 그대로. **시작 창 만료의 최대 지연은 60초**이고, 화면이 카운트다운 0에서 `settle_my_solo_challenges()`를 불러 그 구간을 당긴다(spec "그 자리에서").
+작업 수는 5개 그대로. **시작 창 만료·유예 만료의 최대 지연은 60초**이고, 화면이 카운트다운 0에서 `settle_my_solo_challenges()`를 불러 그 구간을 당긴다(spec "그 자리에서").
 
 ### 4.9 알림 — 새 kind 없음
 
 | 사건 | kind | 조건·문구 |
 |---|---|---|
-| 마감 임박(P0-6) | **`deadline_soon` 그대로** | `enqueue_deadline_reminders`의 대상 조건에 혼자 도전 갈래를 더한다: `b.is_solo and s.start_proved_at is not null and not exists (내 제출 where meets_criteria is distinct from false)` — 즉 **시작은 했고, 판정 중이거나 통과한 마무리가 없을 때**(첫 미달 뒤 재도전 가능 상태 포함). 시작 증명 전에는 보내지 않는다(spec "시작 창 5분에는 적용하지 않는다"). 문턱 `min(6시간, 기간의 절반)`·dedup `deadline:<id>`·마감 뒤 집히면 버림(`claim_notifications`)은 그대로. 사람 대결 조건("내 제출 행이 없다")은 `not b.is_solo` 갈래로 그대로. 문구 "마감이 다가와요 · 「제목」 마감까지 N분 남았어요"는 혼자 도전에도 참이라 **두 자리 모두 무변경** |
-| 결과(지킴·못 지킴) | `finished` | payload `{title, battle_type, is_solo: true, solo_result, score_delta}`(`outcome` 없음). **서버** `finishedText`: `is_solo`면 제목 `지켰어요!`/`못 지켰어요`, 본문 `「제목」 · +1점`(점수 0이면 기존 하한 문장). **앱** `_finishedLine`: `is_solo`면 `notificationSoloKept`/`notificationSoloMissed` + 같은 점수 조각, 아이콘 trophy/lose. 두 자리가 같은 사실을 읽는다. 포기는 보내지 않는다(기존 규칙). 결정 필요 6 |
+| 마감 임박(P0-6) | **`deadline_soon` 그대로** | `enqueue_deadline_reminders`의 대상 조건에 혼자 도전 갈래를 더한다: `b.is_solo and s.start_proved_at is not null and not exists (내 제출 where meets_criteria is distinct from false)` — 즉 **시작은 했고, 판정 중이거나 통과한 마무리가 없을 때**(첫 미달 뒤 재도전 가능 상태 포함). 시작 증명 전에는 보내지 않는다(spec "시작 창 5분에는 적용하지 않는다"). 바깥 조건 `b.deadline_at > now()`가 그대로라 **유예 중(마감 뒤)에는 보내지 않는다**(§1.7). 문턱 `min(6시간, 기간의 절반)`·dedup `deadline:<id>`·마감 뒤 집히면 버림(`claim_notifications`)은 그대로. 사람 대결 조건("내 제출 행이 없다")은 `not b.is_solo` 갈래로 그대로. 문구는 혼자 도전에도 참이라 **두 자리 모두 무변경** |
+| 결과(지킴·못 지킴) | `finished` | payload `{title, battle_type, is_solo: true, solo_result, score_delta}`(`outcome` 없음). **서버** `finishedText`: `is_solo`면 제목 `지켰어요!`/`못 지켰어요`, 본문 `「제목」 · +1점`(점수 0이면 기존 하한 문장). **앱** `_finishedLine`: `is_solo`면 `notificationSoloKept`/`notificationSoloMissed` + 같은 점수 조각, 아이콘 trophy/lose. 두 자리가 같은 사실을 읽는다. 포기는 보내지 않는다(기존 규칙). **2026-12-01 오너 확정** |
+| 유예 시작 | — | 보내지 않는다(결과가 아니고, 알맞은 기존 kind가 없다 — §1.7 "대가") |
 | 무효 | `voided`(기존 `void_battle`) | 문구 "판정이 무효가 됐어요 · 점수와 전적에 반영되지 않아요"가 혼자 도전에도 참 → 무변경 |
 | 탈퇴 취소 | — | 상대가 없어 적재되지 않는다(`enqueue_notification`이 null 수신자를 지나친다) |
 | `matched`·`submitted`·`judge_turn`·`cancelled` | — | 혼자 도전에서 생기지 않는다 |
@@ -502,7 +565,7 @@ end if;
 | 코드 | 나는 자리 | 앱 문구 |
 |---|---|---|
 | `SOLO_DAILY_LIMIT` | 시작 RPC 둘 | `soloErrorDailyLimit` |
-| `CONSENT_REQUIRED` | 시작 RPC 둘, `battle-criteria`, finish 제출 | `aiConsentRequired`(새 문안) + 동의 화면으로 |
+| `CONSENT_REQUIRED` | 시작 RPC 둘, `battle-criteria`, finish 제출 | `aiConsentRequired`(확정 문안) + 동의 화면으로 |
 | `CHECK_INVALID` | 새 도전 | `battleErrorCheckInvalid`(기존) |
 | `SOLO_REPLAY_INVALID` | 다시 걸기 | `soloErrorReplayInvalid` |
 | `SOLO_DURATION_INVALID` | 시작 RPC 둘 | `battleDurationOutOfRange`(기존) |
@@ -510,8 +573,9 @@ end if;
 | `START_ALREADY_PROVEN` | start 제출 | 재조회만(정상 흐름에서 버튼이 없다) + `debugPrint` |
 | `SOLO_JUDGING` | finish 제출 | `soloErrorJudging` |
 | `SOLO_NO_ATTEMPTS_LEFT` | finish 제출 | `soloErrorNoAttempts` |
-| `CAPTURED_BEFORE_START`·`CAPTURE_TIME_MISMATCH`·`DEADLINE_PASSED`·`SUBMISSION_LOCKED` | 제출 | 기존 문구(사람 대결과 같다) |
-| `SOLO_ALREADY_SETTLED` | 포기 | `soloAlreadySettled`("이미 결과가 정해져 포기할 수 없어요. 곧 결과가 보여요.") |
+| `DEADLINE_PASSED` | 제출 | 기존 문구. 유예 중이었다면 `soloErrorGracePassed`(앱이 직전 상세의 `retry_deadline_at`을 보고 고른다) → 깨우기 + 재조회 |
+| `CAPTURED_BEFORE_START`·`CAPTURE_TIME_MISMATCH`·`SUBMISSION_LOCKED` | 제출 | 기존 문구(사람 대결과 같다) |
+| `SOLO_ALREADY_SETTLED` | 포기 | `soloAlreadySettled` |
 | `SOLO_START_PHOTO_REUSED`·`SOLO_WRONG_PATH`·`BAD_REQUEST` | — | 일반 제출 실패 + `debugPrint`(정상 흐름에서 나지 않는다) |
 
 ---
@@ -540,7 +604,7 @@ end if;
 └ (탭 → 시작 화면)
 ```
 
-- `get_solo_setup`(남은 횟수·연속 지킴)을 읽는다. 실패하면 숫자 두 줄을 빼고 카드는 그대로 둔다(`debugPrint` + 카드 아래 `다시 시도` 없이 — 시작 화면이 다시 읽고 거기서 오류를 보여 준다).
+- `get_solo_setup`(남은 횟수·연속 지킴)을 읽는다. 실패하면 숫자 두 줄을 빼고 카드는 그대로 둔다(`debugPrint` — 시작 화면이 다시 읽고 거기서 오류를 보여 준다).
 - 연속 지킴 칩은 0이어도 보인다(`연속 지킴 0번`). **"일"이라는 글자를 쓰지 않는다.**
 
 ### 5.3 시작 화면 (`SoloStartScreen`) — 새 도전
@@ -573,16 +637,21 @@ end if;
 단계는 **순수 함수 `soloPhaseOf`**가 서버 값에서 고른다(표시용이며 판단은 서버가 다시 한다):
 
 ```dart
-enum SoloPhase { startWindow, working, judging, retryAvailable, settling, kept, missed, voided, cancelled }
+enum SoloPhase { startWindow, working, judging, retryAvailable, retryGrace, settling, kept, missed, voided, cancelled }
 
 SoloPhase soloPhaseOf({
   required String status, required String? result, required DateTime now,
-  required DateTime startWindowUntil, required DateTime? startProvedAt, required DateTime deadlineAt,
+  required DateTime startWindowUntil, required DateTime? startProvedAt,
+  required DateTime deadlineAt, required DateTime? retryDeadlineAt,
   required bool hasFinish, required bool? finishMeets, required int finishCount, required int attemptLimit,
 });
 // active: 미증명 → now < 창 ? startWindow : settling
-//         finish 있음 → meets null ? judging : meets false ? (count < limit && now < 마감 ? retryAvailable : settling) : settling
+//         finish 있음 → meets null ? judging
+//                     : meets false ? (count < limit && now < 재제출 기한
+//                                       ? (now < 마감 ? retryAvailable : retryGrace) : settling)
+//                     : settling
 //         finish 없음 → now < 마감 ? working : settling
+// 재제출 기한 = max(마감, retryDeadlineAt ?? 마감)  — 서버 solo_resubmit_until과 같은 식
 ```
 
 공통 머리(모든 단계): 제목, `혼자 도전` 태그, **연속 지킴 줄**(§5.8), 기준 전문(`CriteriaChecklistBox`), 오른쪽 위 메뉴 `포기하기`.
@@ -591,15 +660,17 @@ SoloPhase soloPhaseOf({
 |---|---|---|
 | `startWindow` | **큰 카운트다운** `시작 사진까지 4:12` + "시작했다는 사진을 찍어 주세요. 무엇을 찍든 괜찮아요(내용은 판정하지 않아요). 갈 곳이 멀면 운동화를 신은 발처럼 **시작하는 모습**을 찍으세요." + 마감 줄(작게) | 주 버튼 `시작 사진 찍기` / 보조 버튼 `바로 마무리 사진 내기`(설명: "금방 끝나는 일이면 마무리 사진 하나로 시작도 증명돼요") |
 | `working` | 마감 줄(§5.9) + 시작 사진 썸네일 `시작 확인됨 · 오후 2:03` | 주 버튼 `마무리 사진 내기` |
-| `judging` | `AppPanel.tone(info, icon: aiReview)` "AI가 마무리 사진을 보고 있어요." + 내 사진. 응답이 `retry_scheduled`면 "판정이 늦어지고 있어요. 결과가 나오면 여기에 보여요(알림도 가요)." | 없음 |
-| `retryAvailable` | `AppPanel.tone(warning)` "기준을 통과하지 못했어요." + **AI 사유** + "마감 전에 **한 번 더** 낼 수 있어요. 이번이 마지막이에요." + 마감 줄 | 주 버튼 `다시 찍기` |
+| `judging` | `AppPanel.tone(info, icon: aiReview)` "AI가 마무리 사진을 보고 있어요." + 내 사진. 응답이 `retry_scheduled`면 "판정이 늦어지고 있어요. 결과가 나오면 여기에 보여요(알림도 가요). **판정이 늦어 마감이 빠듯해지면 마지막 사진을 낼 시간을 5분 더 드려요.**" | 없음 |
+| `retryAvailable` | `AppPanel.tone(warning)` "기준을 통과하지 못했어요." + **AI 사유** + "마감 전에 **한 번 더** 낼 수 있어요. 이번이 마지막이에요." + 재제출 기한 줄(유예가 붙었으면 그 시각까지 — 아래 `retryGrace`와 같은 문장) | 주 버튼 `다시 찍기` |
+| `retryGrace` | `AppPanel.tone(warning)` "기준을 통과하지 못했어요." + **AI 사유** + "**판정이 늦어져 마지막 사진을 낼 시간을 5분 더 드려요.**" + **큰 카운트다운** `마지막 사진까지 3:41`(`retry_deadline_at` 기준) | 주 버튼 `다시 찍기` |
 | `settling` | "결과를 정리하고 있어요." | 없음(아래 재조회) |
 
+- `retryGrace`는 마감이 지난 유예 구간, `retryAvailable`은 마감 전이다. 유예가 마감 전에 부여됐을 때(마감까지 5분 미만에 미달 도착) `retryAvailable` 화면의 기한 줄이 원래 마감이 아니라 **`retry_deadline_at`**을 보이고, 마감이 지나는 순간 `retryGrace`로 넘어간다. 두 단계 모두 기한은 서버가 준 시각 하나다.
 - 촬영 → 업로드 → `submit-solo-evidence` 흐름은 기존 증거 섹션과 같은 순서(촬영 시각은 셔터 시각, 업로드 → 접수). 업로드 중 `battleEvidenceUploading`, 접수 중 start면 `soloStartSubmitting`, finish면 **판정까지 한 요청**이므로 `soloFinishJudging`("AI가 마무리 사진을 보고 있어요. 최대 40초쯤 걸려요.").
 - 응답 뒤에는 결과를 응답에서 고르지 않고 **상세를 다시 읽는다**(서버 값만 표시).
-- 거부 응답은 §4.10 문구 토스트 + 재조회. 사진이 거부되면 "제출로 치지 않는다" — 창이 남았으면 같은 버튼이 그대로 있다(다시 찍기).
-- **주기 재조회**: `startWindow`(1초 표시 갱신은 로컬, 서버 재조회는 창 만료 시점에 한 번), `judging`(5초), `settling`(`settle_my_solo_challenges()` 호출 후 3초 간격 재조회, 최대 30초 뒤 15초 간격). 화면이 보일 때만 돈다.
-- 카운트다운이 0이 되면 **바로** `settle_my_solo_challenges()`를 부르고 재조회한다(결과 `not_started`가 그 자리에서 보인다). 깨우기 실패는 `debugPrint`만(§5.10).
+- 거부 응답은 §4.10 문구 토스트 + 재조회. 사진이 거부되면 "제출로 치지 않는다" — 창·기한이 남았으면 같은 버튼이 그대로 있다(다시 찍기).
+- **주기 재조회**: `startWindow`·`retryGrace`(1초 표시 갱신은 로컬, 서버 재조회는 카운트다운 0에서 한 번), `judging`(5초), `settling`(`settle_my_solo_challenges()` 호출 후 3초 간격 재조회, 30초 뒤 15초 간격). 화면이 보일 때만 돈다.
+- 카운트다운이 0이 되면 **바로** `settle_my_solo_challenges()`를 부르고 재조회한다(결과 `not_started`·`below_criteria`가 그 자리에서 보인다). 깨우기 실패는 `debugPrint`만(§5.10).
 - 포기 확인: "포기하면 못 지킴으로 끝나요. 1점이 깎이고 연속 지킴 N번이 0이 돼요." → `forfeit_battle`. `SOLO_ALREADY_SETTLED`면 `soloAlreadySettled` + 재조회.
 
 ### 5.5 시작 확인 시트 (`showSoloStartSheet`) — 새 도전·다시 걸기 공통
@@ -616,6 +687,7 @@ SoloPhase soloPhaseOf({
 | 시작 동작 안내 | "할 곳이 멀면 출발하는 모습을 찍어도 돼요." | 같음 |
 | 버튼 | `지금 시작하기` → `start_solo_challenge` | `지금 시작하기` → `start_solo_replay` |
 
+- 유예 규칙은 시트에 적지 않는다(우리 쪽 지연이 있을 때만 생기는 일이라 시작 판단의 재료가 아니다. 그 순간의 화면이 말한다).
 - 성공하면 시트를 닫고 `soloSetupProvider`·`myBattlesProvider`(새 도전은 `myLimitsProvider`도)를 무효화한 뒤 상세로 `pushReplacement`(돌아갈 자리가 아니다).
 - 동의가 없거나 0회면 버튼 대신 사유 한 줄(다시 걸기 입구에서 시트를 열 때도 같다).
 
@@ -642,7 +714,7 @@ SoloPhase soloPhaseOf({
 | `voided` | `무효예요` | `AI 판정이 끝내 실패했어요. 점수는 그대로이고 오늘 횟수는 돌아왔어요.` |
 | `cancelled` | (탈퇴 뒤에는 볼 사람이 없다 — 분기만 둔다) | — |
 
-`ResultLabel`은 승/패/무 어휘라 쓰지 않고 같은 모양의 `SoloResultLabel`(지킴/못 지킴/무효)을 둔다.
+`kept`의 부제는 유예 안 재제출로 지킨 경우에도 같다("마감 안에"가 거짓이 되지 않게 유예는 판정 지연의 보상이고 약속은 지킨 것으로 친다 — 별도 문구를 만들지 않는다). `ResultLabel`은 승/패/무 어휘라 쓰지 않고 같은 모양의 `SoloResultLabel`(지킴/못 지킴/무효)을 둔다.
 
 ### 5.7 다시 걸기 입구
 
@@ -669,11 +741,12 @@ SoloPhase soloPhaseOf({
 
 - 진행 중 마감 줄: 남은 시간 < 24시간 → `마감까지 1시간 12분`, ≥ 24시간 → `12월 3일 (수) 오후 3:00까지 · 2일 4시간 남음`(긴 마감은 날짜·시각으로도 읽힌다 — spec P0-3).
 - 시작 창 카운트다운 `m:ss`. 시작 창이 마감과 같으면(5분 이하 도전) 두 줄을 하나로 합쳐 `시작·마무리 모두 4:12 안에`.
+- 재도전 기한: 유예가 없으면 마감 줄 그대로, 유예가 있으면 `마지막 사진까지 m:ss`(§5.4).
 - 표시는 기기 시계로 하고, 끝났는지는 서버가 정한다(0이 돼도 결과는 재조회로 안다).
 
 ### 5.10 내 대결 탭과 기록 목록
 
-- **내 대결 목록**: `fetchMyBattles`가 혼자 도전도 돌려준다(creator = 나, active). `myBattlesProvider`는 `opponentId!`를 쓰므로 **혼자 도전을 먼저 떼어** `SoloSummaryCard`로 그린다: 제목 + `혼자 도전` 태그 + 단계 한 줄(`시작 사진까지 3:12` / `마감까지 25분` / `AI 확인 중` / `한 번 더 낼 수 있어요`). 이를 위해 그 id들의 `solo_challenges`와 내 제출 행을 한 번에 읽는다.
+- **내 대결 목록**: `fetchMyBattles`가 혼자 도전도 돌려준다(creator = 나, active). `myBattlesProvider`는 `opponentId!`를 쓰므로 **혼자 도전을 먼저 떼어** `SoloSummaryCard`로 그린다: 제목 + `혼자 도전` 태그 + 단계 한 줄(`시작 사진까지 3:12` / `마감까지 25분` / `AI 확인 중` / `한 번 더 낼 수 있어요` / `마지막 사진까지 3:41`). 이를 위해 그 id들의 `solo_challenges`와 내 제출 행을 한 번에 읽는다.
 - 목록을 읽기 전에 `settle_my_solo_challenges()`를 부른다(봇 깨우기 자리). **실패는 `debugPrint`만**(CLAUDE.md 예외 11번으로 이름을 바꿔 유지 — 관문이 아니고, cron이 같은 일을 하며, 삼키지 않으면 탭 전체가 오류가 된다).
 - **기록 목록**(`battleRecordsProvider`): `opponentId`를 쓰는 자리에서 혼자 도전을 갈라 `SoloRecordTile`(제목 + `혼자 도전` 태그 + `SoloResultLabel.small` + 사유 한 줄 + `다시 걸기`)로 그린다. 사람 대결 줄은 그대로. 정렬은 기존(`created_at` 내림차순).
 - 과거 봇전 기록: A안이면 없다. B안이면 `연습` 태그 + `vs 연습 봇` + `ResultLabel`(읽기 전용, 다시 걸기 없음).
@@ -720,16 +793,18 @@ SoloPhase soloPhaseOf({
      ─ 촬영 ─ 업로드 ─ submit-solo-evidence(kind=finish)
          ─ accept_solo_evidence ─ 제출 행 + finish_count+1 (+시작 증명) + 잡
          ─ runDisputeJudgment ─ claim ─ Gemini(사람 재판정과 같은 질문) ─ record_min_criteria_verdict
+             ─ (첫 미달 + 마감까지 5분 미만이면 retry_deadline_at = 지금 + 5분)
              ─ settle_solo_challenge ─ solo_outcome ─ finalize_solo_challenge(점수·연속·N2) | wait
          ─ (실패) record_ai_judgment_failure ─ 2·5·10분 cron 재시도 ─ 4회면 void_battle
-cron 1분 ─ settle_due_solo_challenges(창 만료·마감) ─ settle_solo_challenge
-cron 1분 ─ enqueue_deadline_reminders(N6) ─ dispatch_notifications
+     ─ (미달 뒤) 업로드(Storage 정책: 재제출 기한 안) ─ submit-solo-evidence(kind=finish) ─ 두 번째 판정
+cron 1분 ─ settle_due_solo_challenges(창 만료·마감·유예 만료) ─ settle_solo_challenge
+cron 1분 ─ enqueue_deadline_reminders(N6, 마감 전만) ─ dispatch_notifications
 화면 ─ 재조회(battles + solo_challenges + 내 제출 + player_stats.solo_streak)
 ```
 
 **다시 걸기**: 결과/기록 ─ 시트(get_solo_setup) ─ `start_solo_replay(출처, 분)` ─ 같은 진행. **`battle-criteria`·캐시·증서를 거치지 않는다.**
 
-**철회**: 프로필 → `get_consent_withdrawal_impact` → 확인 → `withdraw_ai_consent`(사람 대결 포기 + 모집 취소 + 혼자 도전 정산/포기) → 새 `aiConsentWithdrawAfter`.
+**철회**: 프로필 → `get_consent_withdrawal_impact` → 확인 → `withdraw_ai_consent`(사람 대결 포기 + 모집 취소 + 혼자 도전 정산/포기) → `aiConsentWithdrawAfter`(확정 문안).
 
 **탈퇴**: `delete-account` Edge(참가 대결 폴더 = 혼자 도전 폴더 포함) → `delete_account`(진행 중 혼자 도전 `cancelled`, 잡 삭제, 시작 사진 경로 null, `player_stats` 삭제 = 연속 지킴 소멸).
 
@@ -743,7 +818,7 @@ cron 1분 ─ enqueue_deadline_reminders(N6) ─ dispatch_notifications
 | `soloEntryHint` | `할 일 하나를 걸고 5분 안에 시작해요. 마감은 내가 정하고, 끝은 AI가 확인해요.` |
 | `soloTag` | `혼자 도전` |
 | `soloDailyLeft(left, limit)` | `오늘 $left번 남았어요 (하루 $limit번)` |
-| `soloDailyNone` | `오늘 혼자 도전 2번을 다 썼어요. 자정이 지나면 다시 걸 수 있어요.`(숫자는 서버 값으로) |
+| `soloDailyNone(limit)` | `오늘 혼자 도전 $limit번을 다 썼어요. 자정이 지나면 다시 걸 수 있어요.` |
 | `soloStartTitle` | `혼자 도전 걸기` |
 | `soloTitleLabel` / `soloTitleHint` | `무엇을 할까요?` / `예: 설거지, 빨래 개기` |
 | `soloDeadlineLabel` / `soloDeadlineHint` | `마감` / `시작을 누른 순간부터 흘러요` |
@@ -753,14 +828,17 @@ cron 1분 ─ enqueue_deadline_reminders(N6) ─ dispatch_notifications
 | `soloStartRuleMove` | `할 곳이 멀면 출발하는 모습을 찍어도 돼요.` |
 | `soloReplayCriteriaNote` | `기준을 바꾸려면 새로 걸어 주세요.` |
 | `soloStartNow` | `지금 시작하기` |
-| `soloStartWindowCountdown(m:ss)` | `시작 사진까지 $time` |
+| `soloStartWindowCountdown(time)` | `시작 사진까지 $time` |
 | `soloStartPhotoGuide` | `시작했다는 사진을 찍어 주세요. 무엇을 찍든 괜찮아요(내용은 판정하지 않아요). 갈 곳이 멀면 운동화를 신은 발처럼 시작하는 모습을 찍으세요.` |
 | `soloShootStart` / `soloShootFinish` / `soloShootFinishNow` / `soloShootAgain` | `시작 사진 찍기` / `마무리 사진 내기` / `바로 마무리 사진 내기` / `다시 찍기` |
 | `soloFinishNowHint` | `금방 끝나는 일이면 마무리 사진 하나로 시작도 증명돼요.` |
 | `soloStartProvedAt(time)` / `soloStartProvedByFinish` | `시작 확인됨 · $time` / `마무리 사진으로 시작이 확인됐어요.` |
 | `soloStartSubmitting` / `soloFinishJudging` | `시작 사진을 보내고 있어요.` / `AI가 마무리 사진을 보고 있어요. 최대 40초쯤 걸려요.` |
-| `soloJudging` / `soloJudgingDelayed` | `AI가 마무리 사진을 보고 있어요.` / `판정이 늦어지고 있어요. 결과가 나오면 여기에 보여요(알림도 가요).` |
+| `soloJudging` | `AI가 마무리 사진을 보고 있어요.` |
+| `soloJudgingDelayed` | `판정이 늦어지고 있어요. 결과가 나오면 여기에 보여요(알림도 가요). 판정이 늦어 마감이 빠듯해지면 마지막 사진을 낼 시간을 5분 더 드려요.` |
 | `soloRetryTitle` / `soloRetryBody` | `기준을 통과하지 못했어요.` / `마감 전에 한 번 더 낼 수 있어요. 이번이 마지막이에요.` |
+| `soloRetryGraceBody` | `판정이 늦어져 마지막 사진을 낼 시간을 5분 더 드려요.` |
+| `soloRetryGraceCountdown(time)` | `마지막 사진까지 $time` |
 | `soloSettling` | `결과를 정리하고 있어요.` |
 | `soloResultKept` / `soloResultMissed` / `soloResultVoided` | `지켰어요` / `못 지켰어요` / `무효예요` |
 | `soloReasonKept` 외 다섯 | §5.6 표 |
@@ -776,9 +854,12 @@ cron 1분 ─ enqueue_deadline_reminders(N6) ─ dispatch_notifications
 | `soloErrorStartWindowClosed` | `5분이 지나 시작 사진을 받을 수 없어요.` |
 | `soloErrorJudging` | `AI가 앞 사진을 보고 있어요. 결과가 나온 뒤에 다시 낼 수 있어요.` |
 | `soloErrorNoAttempts` | `마무리 사진은 두 번까지 낼 수 있어요.` |
+| `soloErrorGracePassed` | `더 드린 5분이 지나 사진을 받을 수 없어요.` |
 | `soloLoadSetupFailed` / `soloStartFailed` | `혼자 도전을 준비하지 못했어요.` / `혼자 도전을 시작하지 못했어요. 다시 시도해주세요.` |
 | `notificationSoloKept` / `notificationSoloMissed` | `지켰어요` / `못 지켰어요`(알림함 줄, 점수 조각은 기존 규칙) |
 | 철회 줄 넷 | §5.11 |
+
+"5분"이 들어간 문장(시작 창·유예)은 숫자를 `get_solo_setup`의 `start_window_seconds`·`retry_grace_seconds`에서 받아 끼운다(서버 상수가 유일한 출처 — 앱이 5를 하드코딩하지 않는다).
 
 서버 푸시(`notification_text.ts`): `finished` + `is_solo` → 제목 `지켰어요!` / `못 지켰어요`, 본문 `「제목」 · +1점`.
 
@@ -788,18 +869,18 @@ cron 1분 ─ enqueue_deadline_reminders(N6) ─ dispatch_notifications
 
 ## 8. 동의 고지
 
-### 8.1 앱 문구(이 저장소) — 초안, 법적 고지라 오너 승인 필요(결정 필요 4)
+### 8.1 앱 문구(이 저장소) — **확정 문안(2026-12-01 오너 승인)**
 
-| 상수 | 지금 | 바꿀 문장 |
+| 상수 | 지금 | 확정 문장 |
 |---|---|---|
 | `aiConsentIntro` | 대결 결과는 먼저 참가자끼리 판정하고, 결론이 나지 않으면 AI가 판정해요. 이를 위해… | `대결 결과는 먼저 참가자끼리 판정하고, 결론이 나지 않으면 AI가 판정해요. 혼자 도전의 마무리 사진은 AI가 바로 확인해요. 이를 위해 아래 정보를 해외 AI 사업자에게 제공해요.` |
-| `aiConsentItems` | 대결 제목, 판정 기준(품질전은 우열 기준 포함), 증거 사진 | `대결·혼자 도전의 제목, 판정 기준(품질전은 우열 기준 포함), 증거 사진(혼자 도전의 시작 사진은 보내지 않아요)` — **항목의 종류(제목·기준·사진)와 받는 자는 그대로**이고, "대결"이라는 말이 혼자 도전을 덮지 못해 이름을 더한 것이다 |
+| `aiConsentItems` | 대결 제목, 판정 기준(품질전은 우열 기준 포함), 증거 사진 | `대결·혼자 도전의 제목, 판정 기준(품질전은 우열 기준 포함), 증거 사진(혼자 도전의 시작 사진은 보내지 않아요)` — 항목의 종류(제목·기준·사진)와 받는 자는 그대로다 |
 | `aiConsentRefusal` | …사람과의 대결(…)을 할 수 없고, 연습 봇과의 대결과 할 일 기능은 그대로… | `동의하지 않을 수 있어요. 동의하지 않으면 AI를 쓰는 기능(사람과의 대결, 혼자 도전)을 쓸 수 없고, 개인 할 일 기능은 그대로 쓸 수 있어요.` |
 | `aiConsentRequired` | 사람과 대결하려면 동의가 필요해요. 연습 봇과의 대결은… | `AI 판정을 쓰는 기능이라 동의가 필요해요. 개인 할 일은 동의 없이 쓸 수 있어요.` |
 | `aiConsentWithdrawImpact` | 진행 중인 대결 N개는 모두 포기(패배, -3점)… | §5.11 줄 묶음(`aiConsentWithdrawLines`)으로 대체 |
 | `aiConsentWithdrawAfter` | 다시 동의하기 전까지 사람과 대결할 수 없어요. 진행 중인 연습 대결은 그대로 이어져요. | `다시 동의하기 전까지 사람과의 대결과 혼자 도전을 할 수 없어요. 지난 기록은 그대로 남아요.` |
 
-그대로: `aiConsentRecipient`(Google LLC 미국), `aiConsentPurpose`, `aiConsentRetention`. 적용 자리: `ai_consent_screen.dart`, `ai_consent_settings_screen.dart`, `criteria_rules.dart`의 `CONSENT_REQUIRED` 매핑(같은 상수라 자동).
+그대로: `aiConsentRecipient`(Google LLC 미국), `aiConsentPurpose`, `aiConsentRetention`. 적용 자리: `ai_consent_screen.dart`, `ai_consent_settings_screen.dart`, `criteria_rules.dart`의 `CONSENT_REQUIRED` 매핑(같은 상수라 자동). 유예(§1.7)는 제공 항목·대상을 바꾸지 않는다(두 번째 마무리 사진이 나가는 것은 원래 R4 범위다).
 
 ### 8.2 앱 밖(오너 몫)
 
@@ -843,19 +924,19 @@ select count(*) from public.battle_judgments where min_verdict = 'deferred';
 | 단계 | 파일(이름 예) | 되돌릴 수 있나 | 내용 |
 |---|---|---|---|
 | **E0** | (Edge) `submit-evidence` 되돌림 배포 | 예 | `p_self_verdict`를 보내지 않는 판. **4인자 함수에도, 5인자(기본값) 함수에도 맞는다** → 어느 상태에서든 먼저 배포해도 사람 대결 제출이 끊기지 않는다(2차 리뷰 제안 5의 반대 방향 문제를 미리 없앤다) |
-| **M1** | `2026120xxxxxx_solo_challenge_schema.sql` | 예(추가만) | `battles.is_solo` + 제약 둘 + `battles_finished_has_winner` 완화 + 인덱스 둘, `solo_challenges` + RLS, `player_stats.solo_streak`, 상수 함수 넷, `solo_outcome`(순수). **사람 대결·봇 행에서 모든 새 제약이 참**(is_solo=false) |
-| **M2** | `…_solo_challenge_rpc.sql` | 아니오(함수 교체) | ① 진행 중 봇전 `cancelled`(§2.7) ② 봇 함수 전부 `drop if exists` + cron `settle-bot-battles` 해제 ③ §4.6 재정의(봇 이전 정의 + 혼자 도전 분기, `accept_submission` 4인자 재생성 + GRANT) ④ 새 함수(§4.2) + GRANT ⑤ cron `settle-solo-challenges` |
+| **M1** | `2026120xxxxxx_solo_challenge_schema.sql` | 예(추가만) | `battles.is_solo` + 제약 둘 + `battles_finished_has_winner` 완화 + 인덱스 둘, `solo_challenges`(유예 컬럼·제약 포함) + RLS, `player_stats.solo_streak`, 상수 함수(§2.3), `solo_outcome`(순수). **사람 대결·봇 행에서 모든 새 제약이 참**(is_solo=false) |
+| **M2** | `…_solo_challenge_rpc.sql` | 아니오(함수 교체) | ① 진행 중 봇전 `cancelled`(§2.7) ② 봇 함수 전부 `drop if exists` + cron `settle-bot-battles` 해제 ③ §4.6 재정의(봇 이전 정의 + 혼자 도전 분기, `accept_submission` 4인자 재생성 + GRANT, **Storage 업로드 정책 교체**) ④ 새 함수(§4.2) + GRANT ⑤ cron `settle-solo-challenges` |
 | **E1** | (Edge) `submit-solo-evidence` 배포 | 예 | M2 뒤(`accept_solo_evidence`가 있어야 한다) |
 | **M3** | `…_bot_removal.sql` | **아니오(파괴적)** | 머리에서 **단언**: Q2 행 0(A안일 때)·Q3 0·Q4 0/0이 아니면 `raise exception`(조용히 지우지 않는다). 그 뒤: `bot_battle_topics`·`bot_topic_id`·`bot_judge`·그 제약들 `if exists` 드롭, `verdict_source`·`min_verdict` CHECK 봇 이전 값으로, `captured_at` `not null` 복구 + CHECK 드롭, (A안) 봇 제약 둘·봇 인덱스 둘·`is_bot`·봇 `profiles` 행·`bot_user_id()` 드롭, `battles.status` 주석 갱신 |
 | **D** | 앱 | — | §0.1 삭제 + §5 화면, `flutter analyze`·`flutter test`·**릴리스 빌드**(`EXIT=$?` 확인) |
-| **L** | 고지 | — | §8 앱 문구 + `privacy.html` 같은 시행일 |
+| **L** | 고지 | — | §8 확정 앱 문구 + `privacy.html` 같은 시행일 |
 
 **적용 절차**: 로컬 Docker가 없어 원격 `db push`로 하고 단계마다 오너 확인을 받는다. 뒤 단계 파일을 `migrations/` 밖에 잠시 두고 `--dry-run`으로 그 단계 하나만 나오는지 본 뒤 적용한다(2차 design §9와 같은 절차). 2차 리뷰 "아직 아무도 보지 못한 자리 1"을 따라 **M1 → M2 → E1은 한 작업 세션에서 이어 하고, 흐름 스모크는 E1 뒤에 한 번** 돌린다.
 
 **쪼갠 구간의 안전성**
 - E0만: 사람 대결 정상, 봇전 정상(2차 B가 적용돼 있었다면 ⓑ 제출만 `BOT_SELF_VERDICT_REQUIRED`로 실패 — 배포 전이라 감수).
 - M1까지: 아무 동작도 바뀌지 않는다(추가만).
-- M2까지: 봇전 시작 경로가 사라진다(옛 앱 빌드의 봇 화면은 오류를 보여 준다, 데이터 안전). 혼자 도전은 RPC로 시작되지만 E1 전에는 사진을 낼 수 없다 → E1을 바로 잇는다.
+- M2까지: 봇전 시작 경로가 사라진다(옛 앱 빌드의 봇 화면은 오류를 보여 준다, 데이터 안전). 혼자 도전은 RPC로 시작되지만 E1 전에는 사진을 낼 수 없다 → E1을 바로 잇는다. Storage 업로드 정책은 사람 대결 행에서 이전과 같은 결과를 낸다(스모크 #26).
 - M3: 단언이 실패하면 아무것도 지우지 않고 멈춘다 → 결정 필요 2의 B안 파일로 바꾼다.
 
 ---
@@ -866,11 +947,12 @@ select count(*) from public.battle_judgments where min_verdict = 'deferred';
 
 **`supabase/tests/solo_challenge_rules.sql`**(M1 뒤, 순수 함수·제약)
 1. `solo_outcome` 전수 표: §3.2의 1~7번 + 경계 — 창 `now = window - 1초`(wait) / `= window`(not_started), 마감 `now = deadline - 1초`(wait) / `= deadline`(deadline_passed·below), meets null + 마감 지남(wait), meets false + count 1 + 마감 전(wait), count 2(below), meets true + 마감 지남(kept), 창이 마감과 같은 5분 이하 도전.
-2. 상수: `solo_daily_limit()=2`, `solo_start_window()=5분`, `solo_finish_attempt_limit()=2`.
-3. 제약 거부: 혼자 도전에 `opponent_id`·`quality`·`winner_id`·`status in (pending, judging, draw)` 넣기, `finish_count=3`, `start_proof='x'`, 증명 짝 어긋남. **사람 대결 `finished` + `winner_id null`은 여전히 거부.**
-4. 권한: 상수·`solo_outcome`·`start_solo_row`·`settle_solo_challenge`·`finalize_solo_challenge`·`settle_due_solo_challenges`·`accept_solo_evidence`를 anon/authenticated가 못 부름, 앱 RPC 넷은 authenticated만.
+   **유예 칸**: meets false + count 1 + 마감 지남 + `retry = 마감 + 3분`·`now = retry - 1초`(wait) / `now = retry`(below), `retry`가 마감보다 앞인 값을 줘도 마감이 쓰인다(`greatest`), count 2 + 유예 남음(below — 유예는 횟수를 늘리지 않는다), meets null + 유예 지남(wait).
+2. 상수: `solo_daily_limit()=2`, `solo_start_window()=5분`, `solo_retry_grace()=5분`, `solo_finish_attempt_limit()=2`, `solo_resubmit_until`의 null·앞·뒤 세 경우.
+3. 제약 거부: 혼자 도전에 `opponent_id`·`quality`·`winner_id`·`status in (pending, judging, draw)` 넣기, `finish_count=3`, `start_proof='x'`, 증명 짝 어긋남, **`finish_count=0`인데 `retry_deadline_at` 있음**. **사람 대결 `finished` + `winner_id null`은 여전히 거부.**
+4. 권한: 상수·`solo_outcome`·`start_solo_row`·`settle_solo_challenge`·`finalize_solo_challenge`·`settle_due_solo_challenges`·`accept_solo_evidence`를 anon/authenticated가 못 부름(`solo_resubmit_until`만 authenticated 허용, anon 거부), 앱 RPC 넷은 authenticated만.
 
-**`supabase/tests/solo_challenge_flow_smoke.sql`**(E1 뒤) — 2차 리뷰가 적은 함정을 피한다: 거부 단언은 **힌트 코드로만** 판정하고 "행이 남지 않았다"는 서브트랜잭션 롤백 때문에 독립 증거로 쓰지 않는다 / `concat_ws`에는 인자마다 `::text` / stable 함수를 미참조 서브질의에 넣지 않는다 / 전역 정산 함수를 부르므로 오너가 다른 기기로 대결 중일 때 돌리지 않는다.
+**`supabase/tests/solo_challenge_flow_smoke.sql`**(E1 뒤) — 2차 리뷰가 적은 함정을 피한다: 거부 단언은 **힌트 코드로만** 판정하고 "행이 남지 않았다"는 서브트랜잭션 롤백 때문에 독립 증거로 쓰지 않는다 / `concat_ws`에는 인자마다 `::text` / stable 함수를 미참조 서브질의에 넣지 않는다 / 전역 정산 함수를 부르므로 오너가 다른 기기로 대결 중일 때 돌리지 않는다. 시각은 행의 `deadline_at`·`start_window_until`·`retry_deadline_at`을 과거로 당겨 만든다(트랜잭션 안 `now()`는 고정이므로).
 
 | # | 키 | 확인 |
 |---|---|---|
@@ -881,24 +963,26 @@ select count(*) from public.battle_judgments where min_verdict = 'deferred';
 | 5 | `start_photo_*` | 창 안 start → `start_proof='photo'`, 잡 0. 두 번째 start → `START_ALREADY_PROVEN`. 창 뒤 start → `START_WINDOW_CLOSED`. 촬영 시각 시작 전 → `CAPTURED_BEFORE_START`, 10분 차 → `CAPTURE_TIME_MISMATCH`, `captured_at null` → 거부 |
 | 6 | `finish_in_window_*` | 시작 사진 없이 창 안 finish → `start_proof='finish'`, `finish_count=1`, 잡 1(`min_criteria`, target=나) |
 | 7 | `kept_*`(표 1·3) | claim → `record_min_criteria_verdict(true)` → `finished`·`result=kept`·`score +1`·`solo_streak +1`·`wins/losses/draws 불변`·잡 0·`finished` 알림 1행(`is_solo=true`) |
-| 8 | `retry_kept_*`(표 2) | false → `active` 유지 → 두 번째 finish(`finish_count=2`, 제출 시각 갱신) → true → kept |
-| 9 | `below_*`(표 5·6) | false + false → below. false 1회 + 마감 경과 + `settle_due_solo_challenges()` → below. 세 번째 finish → `SOLO_NO_ATTEMPTS_LEFT` |
+| 8 | `retry_kept_*`(표 2) | 마감까지 넉넉할 때 false → `active` 유지·**`retry_deadline_at` null** → 두 번째 finish(`finish_count=2`, 제출 시각 갱신) → true → kept |
+| 9 | `below_*`(표 5·6) | false + false → below. false 1회(유예 없음) + 마감 경과 + `settle_due_solo_challenges()` → below. 세 번째 finish → `SOLO_NO_ATTEMPTS_LEFT` |
 | 10 | `judging_lock_*` | 판정 전 두 번째 finish → `SOLO_JUDGING` |
 | 11 | `late_verdict_*` | 마감 전 제출, 마감을 지난 뒤 true 기록 → **kept**(마감은 판정을 대신하지 않는다). 같은 상황에서 cron이 먼저 돌아도 `wait`로 건드리지 않음 |
+| 11b | `grace_*` | **(a)** 마감을 지난 뒤 첫 false 기록 → `retry_deadline_at = 기록 시각 + 5분`, `retry_deadline_at > deadline_at`, 상태 `active`, cron 실행해도 `active`. 유예 안 두 번째 finish **받아들여짐**(`DEADLINE_PASSED` 아님) → true → **kept +1·streak +1**. **(b)** 같은 유예에서 재제출 없이 유예 마감 경과 → `settle_due_solo_challenges()` → below -1·streak 0. **(c)** 마감 3분 전 첫 false → 유예 부여(기록 + 5분, 마감 뒤). **(d)** 마감 6분 전 첫 false → 유예 없음(null). **(e)** 유예 안에서 두 번째 false → 유예 재부여 없음(값 불변)·below 즉시. **(f)** 유예 중 `kind=start` → `DEADLINE_PASSED`. **(g)** 유예 마감 뒤 finish → `DEADLINE_PASSED`. **(h)** 유예 중 포기 → forfeit. **(i)** 유예 중 하루 계수 불변(행이 늘지 않는다) |
 | 12 | `not_started_*`(표 4) | 창 경과 → `settle_my_solo_challenges()` → `not_started -1`, 잡 0, AI 0 |
 | 13 | `deadline_passed_*`(표 7) | 시작 증명 + 마감 경과 → `deadline_passed -1` |
-| 14 | `void_*`(표 9) | claim + `record_ai_judgment_failure` 4회(시도 사이 `next_attempt_at` 당기기) → `voided`·점수 불변·`solo_streak` 불변·`voided` 알림 1행·하루 계수에서 빠짐 |
+| 14 | `void_*`(표 9) | claim + `record_ai_judgment_failure` 4회(시도 사이 `next_attempt_at` 당기기) → `voided`·점수 불변·`solo_streak` 불변·`retry_deadline_at` null·`voided` 알림 1행·하루 계수에서 빠짐 |
 | 15 | `forfeit_*`(표 8) | 진행 중 포기 → `forfeit -1`·streak 0·`forfeited_by`·알림 0. 판정 중 포기 → 잡 삭제. 창 경과 뒤 포기 → `SOLO_ALREADY_SETTLED` |
 | 16 | `streak_*` | 순서 kept, kept, below, voided, kept → 1, 2, 0, 0, 1. **도전 없이 `settle_due_solo_challenges()` 실행 → 값 불변**(안 한 날) |
 | 17 | `floor_*` | 점수 0에서 못 지킴 → 0, `score_delta_applied = 0` |
 | 18 | `replay_*` | 끝난 kept/below/voided 출처 → 제목·기준이 **글자 그대로 같음**, `replay_of` 기록, `criteria_checks`·`ai_criteria_calls`·`criteria_cache` 행 수 불변. 진행 중·남의 것·사람 대결·(B안이면) 봇전 출처 → `SOLO_REPLAY_INVALID` |
 | 19 | `withdraw_*` | 진행 중 혼자 도전 2 + 사람 대결 1 → 영향 값(`solo_count`·`solo_streak`·`targets`) 확인 → 철회 → 셋 다 종결, 혼자 도전 `forfeit`·streak 0. 그 뒤 다시 걸기 `CONSENT_REQUIRED`, 재동의 후 통과. 끝난 기록은 그대로 |
 | 20 | `delete_*` | 탈퇴 → 진행 중 혼자 도전 `cancelled`, 잡 0, `start_photo_path null`, `player_stats` 행 없음 |
-| 21 | `reminder_*` | 시작 증명 전 → N6 없음. 증명 후 문턱 지남 → `deadline_soon` 1행. 판정 중 → 없음. 첫 미달 뒤 → 1행. 두 번 돌려도 1행 |
+| 21 | `reminder_*` | 시작 증명 전 → N6 없음. 증명 후 문턱 지남 → `deadline_soon` 1행. 판정 중 → 없음. 첫 미달 뒤(마감 전) → 1행. **유예 중(마감 뒤) → 새로 쌓이지 않음.** 두 번 돌려도 1행 |
 | 22 | `wrong_path_*` | 혼자 도전 id로 `accept_submission` → `SOLO_WRONG_PATH`. 시작 사진 경로로 finish → `SOLO_START_PHOTO_REUSED` |
 | 23 | `rls_*` | 다른 사용자 세션에서 `solo_challenges`·혼자 도전 `battles` 0행, `get_player_card(나)`에 `solo_streak` 키 없음 |
 | 24 | `bot_gone_*`(M3 뒤) | `to_regclass('public.bot_battle_topics')` null, 봇 함수 `to_regprocedure` 전부 null, `captured_at` `is_nullable='NO'`, cron에 `settle-bot-battles` 없음·`settle-solo-challenges` 있음, (A안) `is_bot` 컬럼 없음 |
 | 25 | `human_*` | 사람 대결 속도전·품질전 한 판씩(제출 → 상호 판정 → 불복 → AI 재판정 → 종결) 점수 +3/-1/-3·카운터·`verdict_source`가 봇 이전과 같음 |
+| 26 | `storage_policy_*` | 사용자 세션으로 `storage.objects` insert 정책 식을 평가: 사람 대결 마감 전 허용·**마감 뒤 거부(변경 전과 같음)**, 혼자 도전 마감 뒤 유예 없음 거부, 유예 안 허용, 유예 뒤 거부, 남의 혼자 도전 폴더 거부 |
 
 **기존 스모크 회귀**(재정의 함수의 사정권): `mutual_judge_rules.sql`, `mutual_judge_flow_smoke.sql`, `resolve_battle_smoke.sql`, `ai_rejudgment_smoke.sql`, `settle_expired_battles_smoke.sql`, `forfeit_battle_smoke.sql`, `ai_consent_smoke.sql`, `delete_account_smoke.sql`, `notification_events_smoke.sql`, `deadline_reminder_smoke.sql`, `criteria_smoke.sql`, `criteria_cache_smoke.sql`, `join_battle_smoke.sql`. 봇을 기대값에 담은 키가 있으면 그 키만 고친다.
 
@@ -906,20 +990,22 @@ select count(*) from public.battle_judgments where min_verdict = 'deferred';
 
 | 대상 | 확인 |
 |---|---|
-| `soloPhaseOf` | §5.4 전 분기 + **SQL `solo_outcome` 표와 같은 입력 표**(같은 칸에서 `wait`↔진행 단계, 결과↔`settling`이 맞는지) |
+| `soloPhaseOf` | §5.4 전 분기(유예 전 `retryAvailable` / 마감 뒤 `retryGrace` / 유예 지남 `settling` 포함) + **SQL `solo_outcome` 표와 같은 입력 표**(같은 칸에서 `wait`↔진행 단계, 결과↔`settling`이 맞는지) |
+| `soloResubmitUntil` | 서버 `solo_resubmit_until`과 같은 세 경우 |
 | `soloResultTitle`/`soloResultSubtitle` | result 5종 + voided + cancelled |
 | `soloStreakLine` | 네 자리 × N=0/1/큰 값. **어떤 문장도 "일"·"매일"을 담지 않는다** |
 | `soloDurationQuickPicks` | 오름차순, 1~10080 안, 기본값이 목록에 있다 |
 | `canReplay` | finished/voided 혼자 도전만 true, active·사람 대결·남의 것 false |
-| 오류 매핑 | `soloStartErrorMessage`·`soloEvidenceErrorMessage`(§4.10 전부, 모르는 코드는 일반 문구) |
+| 오류 매핑 | `soloStartErrorMessage`·`soloEvidenceErrorMessage`(§4.10 전부, 유예 중 `DEADLINE_PASSED` → `soloErrorGracePassed`, 모르는 코드는 일반 문구) |
 | `aiConsentWithdrawLines` | 사람만·혼자만·둘 다·연속 0·대상 5개 초과, 점수 숫자가 종류와 맞음 |
 | `notificationLine('finished', {is_solo…})` | 지켰어요/못 지켰어요 + 점수 조각, `is_solo` 없는 행은 기존 그대로 |
-| 모델 파싱 | `Battle.isSolo`, `SoloChallenge.fromMap`, `SoloSetup.fromMap`, `PlayerStats.soloStreak`(키 없으면 0) |
+| 모델 파싱 | `Battle.isSolo`, `SoloChallenge.fromMap`(`retryDeadlineAt` 포함), `SoloSetup.fromMap`(`retryGraceSeconds` 포함), `PlayerStats.soloStreak`(키 없으면 0) |
 
-### 10.3 Dart 위젯(선택이지만 둘은 넣는다)
+### 10.3 Dart 위젯(선택이지만 셋은 넣는다)
 
 - 시작 확인 시트에 **5분 규칙 문장**이 있다(spec 합격선 "시작 전에 보인다"를 테스트로 고정). 다시 걸기 모드에서 제목·기준이 편집 위젯이 아니다.
 - 진행 중 `startWindow`에서 `시작 사진 찍기`가 첫 주 버튼이고 갤러리 진입점이 없다.
+- `retryGrace`에서 유예 카운트다운과 `다시 찍기`가 보이고, `시작 사진 찍기`는 없다.
 
 ### 10.4 Deno (`deno test supabase/functions/_shared/`)
 
@@ -930,7 +1016,7 @@ select count(*) from public.battle_judgments where min_verdict = 'deferred';
 
 ### 10.5 자동 테스트가 닿지 않는 자리
 
-실제 카메라·업로드 시간과 5분 창의 체감, Gemini 응답 시간(인라인 판정 40초 안), cron 지연 60초의 체감, 고지 세 자리 문장 일치. **오너 실기기 체크리스트**: 새 도전 한 판(시작 사진 → 마무리 통과), 창 놓치기, 미달 → 재도전, 다시 걸기(마감 바꿔서), 포기, 동의 철회 화면, 하루 2회 소진, 마감 임박 알림 한 통.
+실제 카메라·업로드 시간과 5분 창·5분 유예의 체감, Gemini 응답 시간(인라인 판정 40초 안), cron 지연 60초의 체감, 고지 세 자리 문장 일치. **오너 실기기 체크리스트**: 새 도전 한 판(시작 사진 → 마무리 통과), 창 놓치기, 미달 → 재도전, 다시 걸기(마감 바꿔서), 포기, 동의 철회 화면, 하루 2회 소진, 마감 임박 알림 한 통. 유예는 Gemini 실패를 일부러 만들기 어려워 실기기 대신 스모크 11b로 본다.
 
 ---
 
@@ -942,58 +1028,45 @@ select count(*) from public.battle_judgments where min_verdict = 'deferred';
 | 사진 없는 제출이 없다 | `accept_*` 첫 줄 거부 + `captured_at not null` 복구(§2.6). 스모크 5 |
 | 자기 판정 경로가 없다 | 판정 입력은 AI 잡뿐, `p_self_verdict` 제거, `submit_judgment`는 `judging`만(혼자 도전 도달 불가) |
 | 결과는 지킴/못 지킴/무효/취소, 서버가 정한다 | `solo_outcome` + `finalize_solo_challenge` + `void_battle` + `delete_account` |
-| 한 판 단위 | 행 하나 = 한 판, 묶음 구조 없음 |
-| 사람 대결 불변 | §4.6 봇 이전 정의 기준, 스모크 25 + 기존 회귀 |
+| 한 판 단위 | 행 하나 = 한 판, 묶음 구조 없음. 유예도 같은 판 안의 시각 하나 |
+| 사람 대결 불변 | §4.6 봇 이전 정의 기준, 업로드 정책의 혼자 도전 갈래는 `is_solo` 행에만. 스모크 25·26 + 기존 회귀 |
 | 마감 1~10080분, 빠른 선택 짧은 값 앞, 시작 순간부터 | 기존 제약, `soloDurationQuickPicks`, `start_solo_row`의 `now()` |
-| 시작 창 = least(5분, 마감), 시작 사진 또는 창 안 마무리 | `start_window_until`, `accept_solo_evidence` 7·8. 스모크 5·6 |
+| 시작 창 = least(5분, 마감), 시작 사진 또는 창 안 마무리 | `start_window_until`, `accept_solo_evidence` 8·9. 스모크 5·6 |
 | 시작 사진 AI 0회, 마무리로 못 씀 | start 갈래에 잡 없음, `SOLO_START_PHOTO_REUSED`, 별도 저장(§1.5) |
 | 창 놓치면 즉시 못 지킴 | cron 1분 + 화면 깨우기. 스모크 12 |
-| 마무리 즉시 판정, 같은 질문, 최대 2회 | §1.3 인라인 `runDisputeJudgment`, `finish_count ≤ 2`. 스모크 7~10 |
+| 마무리 즉시 판정, 같은 질문, 최대 2회 | §1.3 인라인 `runDisputeJudgment`, `finish_count ≤ 2`(유예 안에서도). 스모크 7~10·11b(e) |
 | 새 도전 최대 4요청, 다시 걸기 최대 2요청 | 기준 생성 경로 무변경 + 잡 ≤ 2, 다시 걸기 본문에 AI·캐시 없음(§4.3) |
 | 무효 = 0점·횟수 반환·연속 그대로 | `void_battle` 무변경 + 계수 `status <> 'voided'` + streak는 finalize에서만. 스모크 14 |
 | 다시 걸기: 대상 제한·글자 그대로·캐시 미접촉·합산·동의 | §4.3, 스모크 18·19 |
-| 점수 ±1 하한 0, 전적 미혼입 | §3.3, `wins/losses/draws` 미접촉, 모집 목록·상대 전적은 `player_stats` 카운터라 영향 없음. 스모크 7·17 |
+| 점수 ±1 하한 0, 전적 미혼입 | §3.3, `wins/losses/draws` 미접촉. 스모크 7·17 |
 | 연속 지킴: +1, 못 지킴 0, 안 한 날 불변, 무효 불변, 순서, 나만 | §3.3 + `player_stats` RLS. 스모크 16·23 |
 | 동의 없이 시작 불가, 철회 = 포기, 확인 화면 | §4.3, §4.5, §5.11. 스모크 2·19 |
 | 마감 임박 한 번, 새 kind 없음 | §4.9. 스모크 21 |
 | 과거 봇전 기록 보존·점수 불변 | §2.7(0행이면 해당 없음, 아니면 B안) |
+| (오너 결정 5) 판정 지연이 재도전 기회를 빼앗지 않는다 | §1.7 유예 — 서버 시각 `retry_deadline_at`, 세 자리 같은 식, 1회 그대로. 스모크 11b·26 |
 
 ---
 
 ## 결정 필요
 
-### 1. 2차(`bot-battle-judged`) 마이그레이션 파일 셋의 처리 — 메인 세션이 Q1을 보고 정한다
+**2026-12-01 반영**: 3(이름 "혼자 도전"), 4(동의 고지 §8.1 확정), 6(결과 알림을 문구만 갈라 보냄)은 확정되어 본문에 녹였다. 5(늦은 첫 미달)는 오너가 **유예를 준다**로 정했고 §1.7에 설계했다. 남은 것은 아래 셋이다.
+
+### 1. 2차(`bot-battle-judged`) 마이그레이션 파일 셋의 처리 — Q1 결과 대기
 
 - 원격 이력(§9.1 Q1)에 **없는 파일은 저장소에서 지운다**(권고). 있는 파일은 남긴다.
 - 근거: 새 마이그레이션은 어느 상태(없음/A/A+B/A+B+C)에서 시작해도 같은 끝에 닿게 썼으므로(§9.2) 이 결정이 틀려도 끝 상태는 같다. 지우는 이유는 한 번도 실행된 적 없는 B(리뷰 "SQL은 한 줄도 실행되지 않았다")를 돌리자마자 되돌리는 위험을 피하는 것이다.
 - 함께 확인: Q5(배포된 `submit-evidence`가 `p_self_verdict`를 보내는가). 어느 쪽이든 **E0(되돌린 Edge를 먼저 배포)**가 안전하므로 순서는 바뀌지 않는다.
 
-### 2. 과거 봇전 행이 0이 아닐 때 — A안(완전 제거) / B안(과거 행 해석용 최소 보존)
+### 2. 과거 봇전 행이 0이 아닐 때 — A안(완전 제거) / B안(과거 행 해석용 최소 보존) — Q2~Q4 결과 대기
 
 - **기본 설계는 A안**(Q2·Q3·Q4가 모두 0일 때 — 2026-11-27 실측과 같다): `is_bot`·봇 프로필·`bot_user_id()`·봇 제약·`captured_at` 예외까지 전부 걷어낸다. M3 머리의 단언이 0이 아니면 멈춘다.
 - 0이 아니면 **B안**: 종결된 봇전 행과 그 봇 제출 행을 지우지 않고, `is_bot`·봇 프로필·`bot_user_id()`·`battles_bot_opponent_check`·`captured_at` CHECK(새 행 경로 없음)·`get_player_card`의 `BOT_NO_STATS`를 남기며, 앱은 기록 목록에서 읽기 전용으로 보여 준다(§2.7·§5.10). 2차 값(`'self'`/`'deferred'`)이 있으면 그 CHECK도 넓은 채로 남긴다.
-- **권고: Q2가 0이면 A안.** spec "과거 봇전 기록이 깨지지 않아야 한다"는 지킬 행이 없으면 자동으로 참이고, 남긴 구조는 다음 기능마다 "봇이면?"을 묻게 만든다. 0이 아니면 B안(점수 되돌리지 않음).
+- **권고: Q2가 0이면 A안.** 0이 아니면 B안(점수 되돌리지 않음).
 - 진행 중 봇전이 있으면 두 안 모두 `cancelled`(0점, 알림 없음)로 닫는다 — 오너 확인이 필요한 데이터 변경이다.
 
-### 3. 기능 이름 — "혼자 도전"
+### 7. 재도전 유예 길이 — **5분**으로 설계했다(확인만 받으면 된다)
 
-- spec은 이름을 오너·designer 몫으로 두고 "대결·연습·봇"을 쓰지 말라고 권했다. 초안: **혼자 도전**(입구·태그·문구 전부). 다른 안: `나와의 약속`(약속이라는 성격이 선명하지만 "도전"보다 길고 결과 "지킴/못 지킴"과 겹친다), `5분 시작`(규칙 하나만 말한다).
-- **권고: 혼자 도전.** "상대가 없다"를 이름이 먼저 말하고(spec 사용자 스토리 "상대가 없다는 것을 분명히 알고 싶다"), 결과 어휘(지킴/못 지킴)와 부딪히지 않는다. 코드 이름 `solo`는 화면 이름과 무관하게 유지한다.
-
-### 4. 동의 고지 문안(법적) — §8.1 초안 승인
-
-- 바뀌는 자리 다섯(`aiConsentIntro`·`aiConsentItems`·`aiConsentRefusal`·`aiConsentRequired`·`aiConsentWithdrawAfter`) + 철회 확인 줄 묶음.
-- 설계가 spec보다 하나 더 찾은 자리: **`aiConsentItems`의 "대결 제목"**. 혼자 도전을 "대결"이라 부르지 않기로 하면 이 문장이 혼자 도전 제목을 덮지 못한다. 초안은 항목 종류·받는 자를 바꾸지 않고 "대결·혼자 도전의 제목"과 "(혼자 도전의 시작 사진은 보내지 않아요)"를 더했다. spec의 "제공 항목은 바뀌지 않는다"와 어긋나지 않는다고 보지만, 법적 문장이라 오너 승인이 필요하다.
-- `privacy.html`의 같은 시행일 반영과 "시작 사진 저장이 수집 항목에 덮이는지" 확인은 메인 세션·오너 몫(§8.2).
-
-### 5. AI 판정 지연으로 첫 미달이 마감 뒤에 도착하면
-
-- 지금 설계(spec 문장 그대로): 재도전 기회 없이 **못 지킴(기준 미달)**. 마감 전에 제출했어도 우리 쪽 재시도(2·5·10분)가 길어지면 사용자는 두 번째 기회를 잃는다. 짧은 마감(10분 등)에서 Gemini 일시 실패가 겹칠 때만 생긴다.
-- 대안: 미달 판정이 도착한 순간부터 **유예 N분**(예: 5분) 동안 재제출을 받는다 — 규칙이 하나 늘고 "마감 판단은 서버 시각" 문장에 예외가 생긴다.
-- **권고: spec 그대로(유예 없음).** 빈도가 낮고, 대안은 "마감 뒤 제출"이라는 새 개념을 만든다. 관측되면 백로그로.
-
-### 6. 혼자 도전 결과에도 `finished` 알림을 보내는가
-
-- spec은 P0-6(마감 임박)만 적었고 "새 알림 종류 없음"을 못 박았다. 결과 알림은 **기존 kind `finished`**라 새 종류는 아니지만, 문구가 승/패 어휘라 `is_solo` 갈래를 두 자리(서버 푸시·앱 알림함)에 더해야 한다.
-- 보내지 않으면: 앱을 떠난 사이 정해진 결과(시작 창 놓침, 마감 지남, 재시도 끝의 AI 판정)를 다음에 앱을 열 때까지 모른다.
-- **권고: 보낸다**(포기는 제외 — 기존 규칙). 같은 kind·같은 사실("결과가 나왔다")이고, 늦게 끝난 AI 판정을 알릴 다른 수단이 없다. 원치 않으면 `finalize_solo_challenge`의 적재 한 줄과 두 문구 갈래를 빼면 된다.
+- 설계는 5분 기준으로 완성돼 있다(§1.7). 상수 함수 `solo_retry_grace()` 한 곳과 화면 숫자(서버 값을 받아 끼운다)만 바꾸면 다른 값으로 갈 수 있다.
+- 선택지: **(가) 5분**(시작 증명 창과 같다) / (나) 10분(촬영–수신 대조 10분과 같다, 더 너그럽다) / (다) 마감 길이에 비례(예: 기간의 10%, 최소 5분).
+- **권고: (가) 5분.** ① 앱 안의 시간 규칙이 "5분" 하나로 남는다(시작 창과 같은 말) ② R9의 근거("그 자리에 가서 사진 한 장 찍기에 충분하고 미룰 틈은 작다")가 재촬영에도 그대로 맞는다 ③ 유예는 우리 판정 지연의 보상이지 마감 연장이 아니므로 마감 길이에 비례시킬 이유가 없다((다)는 7일 도전에 17시간 유예를 준다). (나)는 촬영–수신 대조 상한과 같아 경계에서 거부가 섞일 수 있다.
+- 함께 알고 고를 대가(§1.7 "대가"): 유예가 생겨도 **알림이 가지 않는다**(새 kind가 필요해 범위 밖). 판정이 늦을 때 앱을 떠나 있던 사용자는 유예를 모른 채 지나갈 수 있다 — 판정 지연 화면이 "늦으면 5분을 더 드려요"를 미리 말하는 것으로 덮는다.

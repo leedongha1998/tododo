@@ -223,6 +223,51 @@
 
 ---
 
-## 진행 기록
+## 진행 기록 (2026-12-01)
 
-(구현하며 채운다)
+### 한 일 — 커밋 순서
+
+| 커밋 | 내용 |
+|---|---|
+| `624f899` | 이 계획 |
+| `9cf2ecb` | E0 — submit-evidence에서 self_verdict 제거(4b64322의 역) + 테스트 |
+| `780e196` | M1 — 스키마·상수·solo_outcome + `supabase/tests/solo_challenge_rules.sql` |
+| `6375242` | M2 — 봇 함수 제거, 공용 함수 11개 봇 이전 정의로 되돌림 + 혼자 도전 갈래, 새 함수, Storage 정책, cron |
+| `62e6e77` | E1 — submit-solo-evidence + _shared(schemas·errors·evidence_storage·notification_text·dispute_judge 타입) + deno 테스트 |
+| `d4b9147` | M3 — 과거 봇전 행 포함 봇 구조 삭제(오너 결정 A) |
+| `e33ccc8` | 흐름 스모크 + 봇 스모크 삭제 + 기존 스모크 셋(deadline_reminder·nickname_flow·ai_consent) 봇 키 정리 |
+| `f656b17` | 앱 봇 코드 제거(봇 분기만 들어갔던 파일은 dd58433 정의로 되돌림) |
+| `7ec6193` | 혼자 도전 모델·규칙·레포지토리·프로바이더 + 유닛 테스트 |
+| `03ceb4e` | 입구 카드·시작 화면·시작 확인 시트(화면) |
+| `e60a6b3` | 진행·결과 화면(화면) |
+| `313afcc` | 내 대결 카드·기록 줄·다시 걸기 입구(화면) |
+| `540b1f5` | 앱 알림함 결과 줄 |
+| `02215c8` | 동의 고지 확정 문안 + 철회 확인 줄 |
+
+### 순서를 바꾼 것과 이유
+- 계획표의 6(흐름 스모크)·7(M3)은 그대로였고, **앱은 "봇 걷어내기 → 모델 → 화면" 순**으로 했다. 봇 걷어내기를 먼저
+  한 이유: 봇 분기만 들어간 파일을 봇 작업 직전 정의(`dd58433`)로 통째로 되돌릴 수 있어(그 사이 봇 커밋 외 변경이
+  없음을 `git log`로 확인) 손으로 걷는 것보다 사람 대결 화면이 봇 이전과 글자 그대로 같다는 근거가 단단하다.
+
+### design과 다르게 한 작은 것
+- `_shared/dispute_judge.ts`: design은 "무변경"이지만 결과 타입 유니온에 `'active'`를 더했다(타입만, 런타임 동작 무변경).
+  혼자 도전에서 `record_min_criteria_verdict`가 `active`를 돌려주기 때문이다.
+- `solo_challenges.replay_of`에 `on delete set null`을 달았다(출처 행이 지워져도 다시 건 기록이 막히지 않게).
+- design §5.4의 `AppPanel.tone(warning)`: 이 저장소의 `AppTone`에 warning이 없어 재도전 안내는 danger, 5분 규칙은 info로 그렸다.
+- `soloErrorStartWindowClosed`는 "5분" 숫자를 하드코딩하지 않으려고 "시간이 지나 …"로 썼다(나머지 5분 문장은 서버 값을 끼운다).
+  예외: 기록 줄의 "N분 안에 시작 사진을…" 사유는 사전 값을 아직 못 읽은 잠깐 5로 그린다(`SoloRecordTile`).
+- 상세 화면이 먼저 "혼자 도전인가"를 읽으므로(`battleIsSoloProvider`) 상세 진입 시 `fetchBattle`이 한 번 더 일어난다.
+  기존 테스트 둘을 그에 맞췄다(알림 탭 테스트의 호출 수 1→2, VS 인트로 테스트에 한 프레임).
+- 프로필의 "무효는 점수·전적에 들지 않는다" 안내(`hasVoidedRecord`)는 사람 대결 무효만 본다(혼자 도전 무효는 기록 줄이 직접 말한다).
+
+### 검증 (이 컨테이너에서 실제로 돌린 것)
+- Flutter **3.47.9**(저장소 `pubspec.lock`과 같은 SDK 묶음, 3.50.1은 SDK 고정 패키지가 달라 lock이 바뀌어 쓰지 않았다):
+  `flutter analyze` → **No issues found**(EXIT 0), `flutter test` → **1025개 전부 통과**(EXIT 0).
+- Deno 2.6.6: `deno test supabase/functions/_shared/` → **76 passed, 0 failed**(EXIT 0). 단 `deno.land`·`esm.sh`가 이
+  환경의 프록시 정책으로 막혀(403) **스크래치패드의 import map으로 같은 판을 jsr(@std/assert·@std/encoding 0.224.0)·
+  npm(@supabase/supabase-js 2.45.4)에서 받아** 돌렸다. 저장소 파일은 바꾸지 않았다. `deno check`(submit-evidence·
+  submit-solo-evidence)도 같은 방식으로 통과.
+- SQL: **실행하지 못했다**(로컬 Postgres 없음). `pglast`(libpg_query)로 새 마이그레이션 셋·스모크 다섯의 SQL·PL/pgSQL
+  **구문만** 검사해 오류 0. 스모크의 기대값(특히 `storage_*` — Supabase storage 내부 트리거에 따라 `error:`로 나올 수
+  있다)은 원격에서 처음 확인된다.
+- 릴리스 빌드: **하지 않았다**(Android SDK 없음). 오너 PC 몫.
